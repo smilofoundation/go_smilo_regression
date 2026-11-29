@@ -20,12 +20,14 @@ package container
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"io/ioutil"
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -61,8 +63,6 @@ func CTHost(ip net.IP, port int) VaultOption {
 	return func(ct *vault) {
 		ct.port = fmt.Sprintf("%d", port)
 		ct.ip = ip.String()
-		ct.flags = append(ct.flags, fmt.Sprintf("--port=%d", port))
-		ct.flags = append(ct.flags, fmt.Sprintf("--hostname=%s", ct.Host()))
 	}
 }
 
@@ -81,28 +81,24 @@ func CTDockerNetworkName(dockerNetworkName string) VaultOption {
 func CTWorkDir(workDir string) VaultOption {
 	return func(ct *vault) {
 		ct.workDir = workDir
-		ct.flags = append(ct.flags, fmt.Sprintf("--storage=%s", workDir))
 	}
 }
 
 func CTKeyName(keyName string) VaultOption {
 	return func(ct *vault) {
 		ct.keyName = keyName
-		ct.flags = append(ct.flags, fmt.Sprintf("--privatekeys=%s", ct.keyPath("key")))
-		ct.flags = append(ct.flags, fmt.Sprintf("--publickeys=%s", ct.keyPath("pub")))
 	}
 }
 
 func CTSocketFilename(socketFilename string) VaultOption {
 	return func(ct *vault) {
 		ct.socketFilename = socketFilename
-		ct.flags = append(ct.flags, fmt.Sprintf("--socket=%s", filepath.Join(ct.workDir, socketFilename)))
 	}
 }
 
 func CTOtherNodes(urls []string) VaultOption {
 	return func(ct *vault) {
-		ct.flags = append(ct.flags, fmt.Sprintf("--othernodes=%s", strings.Join(urls, ",")))
+		ct.otherNodes = urls
 	}
 }
 
@@ -166,7 +162,7 @@ func NewVault(c *client.Client, options ...VaultOption) *vault {
  * Vault implementation
  **/
 type vault struct {
-	flags          []string
+	otherNodes     []string
 	ip             string
 	port           string
 	containerID    string
@@ -197,15 +193,8 @@ func (ct *vault) GenerateKey() (localWorkDir string, err error) {
 		log.Error("Failed to generate working dir", "dir", ct.localWorkDir, "err", err)
 		return "", err
 	}
-	err = os.MkdirAll(filepath.Join(ct.localWorkDir, "keys"), 0700)
-	if err != nil {
-		log.Error("", "dir", filepath.Join(ct.localWorkDir, "keys"), "err", err)
-		return "", err
-	}
-
-	// Generate config file
-	configContent := fmt.Sprintf("socket=\"%s\"\npublickeys=[\"%s\"]\n",
-		ct.keyPath("ipc"), ct.keyPath("pub"))
+	// Generate the PRIVATE_CONFIG file read by geth
+	configContent := fmt.Sprintf("socket=\"%s\"\n", ct.socketPath())
 	localConfigPath := ct.localConfigPath()
 	err = ioutil.WriteFile(localConfigPath, []byte(configContent), 0600)
 	if err != nil {
@@ -290,12 +279,18 @@ func (ct *vault) Start() error {
 		}
 	}()
 
+	if err := ct.writeBlackboxConfig(); err != nil {
+		log.Error("Failed to write blackbox config", "err", err)
+		return err
+	}
+
 	// container config
 	exposedPorts := make(map[nat.Port]struct{})
 	exposedPorts[nat.Port(ct.port)] = struct{}{}
 	config := &container.Config{
 		Image:        ct.Image(),
-		Cmd:          ct.flags,
+		Cmd:          []string{"--configfile=" + filepath.Join(ct.workDir, ct.configName())},
+		WorkingDir:   ct.workDir,
 		ExposedPorts: exposedPorts,
 	}
 
@@ -336,7 +331,15 @@ func (ct *vault) Start() error {
 		return err
 	}
 
-	return nil
+	// geth connects to the socket as soon as it starts, so wait for it to exist
+	socket := filepath.Join(ct.localWorkDir, ct.socketFilename)
+	for i := 0; i < 60; i++ {
+		if _, err := os.Stat(socket); err == nil {
+			return nil
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	return fmt.Errorf("blackbox did not create its socket %s", socket)
 }
 
 func (ct *vault) Stop() error {
@@ -392,7 +395,7 @@ func (ct *vault) PublicKeys() []string {
 		log.Error("Unable to read key file", "file", keyPath, "err", err)
 		return nil
 	}
-	return []string{string(keyBytes)}
+	return []string{strings.TrimSpace(string(keyBytes))}
 }
 
 /**
@@ -413,10 +416,48 @@ func (ct *vault) showLog(context context.Context) {
 
 func (ct *vault) keyPath(extension string) string {
 	if extension == "" {
-		return filepath.Join(ct.workDir,"keys", ct.keyName)
-	} else {
-		return filepath.Join(ct.workDir,"keys", fmt.Sprintf("%s.%s", ct.keyName, extension))
+		return filepath.Join(ct.workDir, ct.keyName)
 	}
+	return filepath.Join(ct.workDir, fmt.Sprintf("%s.%s", ct.keyName, extension))
+}
+
+func (ct *vault) socketPath() string {
+	return filepath.Join(ct.workDir, ct.socketFilename)
+}
+
+func (ct *vault) configName() string {
+	return ct.keyName + ".json"
+}
+
+// writeBlackboxConfig writes the JSON configuration file of Smilo-blackbox 2.x.
+func (ct *vault) writeBlackboxConfig() error {
+	port, err := strconv.Atoi(ct.port)
+	if err != nil {
+		return fmt.Errorf("invalid blackbox port %q: %v", ct.port, err)
+	}
+	peers := make([]map[string]string, 0, len(ct.otherNodes))
+	for _, url := range ct.otherNodes {
+		peers = append(peers, map[string]string{"url": strings.TrimSuffix(url, "/")})
+	}
+	config := map[string]interface{}{
+		"server":   map[string]interface{}{"port": port, "hostaddr": "0.0.0.0"},
+		"hostName": "http://" + ct.ip,
+		"peer":     peers,
+		"keys": map[string]interface{}{
+			"passwords": []string{},
+			"keyData": []map[string]string{
+				{"config": ct.keyPath("key"), "publicKey": ct.keyPath("pub")},
+			},
+		},
+		"socket":      ct.socketPath(),
+		"dbfile":      filepath.Join(ct.workDir, "blackbox.db"),
+		"peersdbfile": filepath.Join(ct.workDir, "blackbox-peers.db"),
+	}
+	data, err := json.MarshalIndent(config, "", "  ")
+	if err != nil {
+		return err
+	}
+	return ioutil.WriteFile(filepath.Join(ct.localWorkDir, ct.configName()), data, 0600)
 }
 
 func (ct *vault) localKeyPath(extension string) string {

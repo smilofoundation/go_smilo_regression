@@ -43,7 +43,8 @@ var _ = Describe("TFS-04: Non-Byzantine Faulty", func() {
 	)
 
 	BeforeEach(func() {
-		blockchain, err := container.NewDefaultBlockchain(dockerNetwork, numberOfFullnodes)
+		var err error
+		blockchain, err = container.NewDefaultBlockchain(dockerNetwork, numberOfFullnodes)
 		Expect(err).To(BeNil())
 		Expect(blockchain).ToNot(BeNil())
 		Expect(blockchain.Start(true)).To(BeNil())

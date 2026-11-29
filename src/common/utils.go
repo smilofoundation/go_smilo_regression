@@ -46,7 +46,7 @@ func GenerateRandomDir() (string, error) {
 		return "", err
 	}
 
-	myuuid, _ := uuid.NewV4()
+	myuuid := uuid.NewV4()
 	instanceDir := filepath.Join(defaultLocalDir, fmt.Sprintf("%s-%s", clientIdentifier, myuuid))
 	if err := os.MkdirAll(instanceDir, 0700); err != nil {
 		log.Error("Failed to create dir", "dir", instanceDir, "err", err)

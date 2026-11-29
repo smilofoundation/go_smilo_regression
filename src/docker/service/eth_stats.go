@@ -21,7 +21,7 @@ package service
 import (
 	"bytes"
 	"fmt"
-	"regression/src/container"
+	"go-smilo/src/blockchain/regression/src/container"
 	"text/template"
 )
 

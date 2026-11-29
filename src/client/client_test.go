@@ -23,7 +23,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 )
 
-func ExampleStartMining() {
+func Example_startMining() {
 	url := "ws://127.0.0.1:49733"
 	client, err := Dial(url)
 	if err != nil {
@@ -38,7 +38,7 @@ func ExampleStartMining() {
 	}
 }
 
-func ExampleSpeakerFullnode() {
+func Example_proposeFullnode() {
 	url := "http://127.0.0.1:8547"
 	client, err := Dial(url)
 	if err != nil {
@@ -53,7 +53,7 @@ func ExampleSpeakerFullnode() {
 	}
 }
 
-func ExampleGetFullnodes() {
+func Example_getFullnodes() {
 	url := "ws://127.0.0.1:53257"
 	client, err := Dial(url)
 	if err != nil {
@@ -77,7 +77,7 @@ func ExampleGetFullnodes() {
 	}
 }
 
-func ExampleAdminPeers() {
+func Example_adminPeers() {
 	url := "ws://127.0.0.1:62975"
 	client, err := Dial(url)
 	if err != nil {
@@ -94,7 +94,7 @@ func ExampleAdminPeers() {
 	log.Info("Peers connected", "peers", peersInfo, "len", len(peersInfo))
 }
 
-func ExampleAddPeer() {
+func Example_addPeer() {
 	url := "ws://127.0.0.1:62975"
 	client, err := Dial(url)
 	if err != nil {

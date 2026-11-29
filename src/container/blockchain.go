@@ -42,9 +42,12 @@ import (
 
 const (
 	allocBalance     = "900000000000000000000000000000000000000000000"
+	spareFullnodes   = 8
 	veryLightScryptN = 2
 	veryLightScryptP = 1
 	defaultPassword  = ""
+	// time for the vaults to exchange their public keys
+	vaultDiscoveryTime = 20 * time.Second
 )
 
 type NodeIncubator interface {
@@ -116,6 +119,8 @@ func NewDefaultBlockchain(network *DockerNetwork, numOfFullnodes int) (bc *block
 		Mine(),
 		SyncMode("full"),
 		Unlock(0),
+		// the accounts are unlocked on nodes with HTTP/WS RPC, which geth refuses by default
+		AllowInsecureUnlock(),
 		Password("password.txt"),
 		Logging(true),
 		IsSmilo(true),
@@ -146,6 +151,8 @@ func NewDefaultBlockchainWithFaulty(network *DockerNetwork, numOfNormal int, num
 		Mine(),
 		SyncMode("full"),
 		Unlock(0),
+		// the accounts are unlocked on nodes with HTTP/WS RPC, which geth refuses by default
+		AllowInsecureUnlock(),
 		Password("password.txt"),
 		Logging(false)}
 	normalOpts := make([]Option, len(commonOpts), len(commonOpts)+2)
@@ -242,6 +249,8 @@ func NewDefaultSmiloBlockchain(network *DockerNetwork, ctn VaultNetwork) (bc *bl
 		Mine(),
 		SyncMode("full"),
 		Unlock(0),
+		// the accounts are unlocked on nodes with HTTP/WS RPC, which geth refuses by default
+		AllowInsecureUnlock(),
 		Password("password.txt"),
 		Logging(false),
 		IsSmilo(true),
@@ -272,6 +281,8 @@ func NewDefaultSmiloBlockchainWithFaulty(network *DockerNetwork, ctn VaultNetwor
 		Mine(),
 		SyncMode("full"),
 		Unlock(0),
+		// the accounts are unlocked on nodes with HTTP/WS RPC, which geth refuses by default
+		AllowInsecureUnlock(),
 		Password("password.txt"),
 		Logging(false),
 		IsSmilo(true),
@@ -332,6 +343,7 @@ type blockchain struct {
 	vaultNetwork  VaultNetwork
 	accounts      []accounts.Account
 	keystorePath  string
+	spareKeys     []*ecdsa.PrivateKey // funded in genesis, for fullnodes added later
 }
 
 func (bc *blockchain) AddFullnodes(numOfFullnodes int) ([]Ethereum, error) {
@@ -475,8 +487,17 @@ func (bc *blockchain) addFullnodes(numOfFullnodes int) error {
 	if err != nil {
 		return err
 	}
-	keys, _, addrs := smilocommon.GenerateKeys(numOfFullnodes)
-	bc.setupGenesis(addrs)
+	var keys []*ecdsa.PrivateKey
+	if bc.genesisFile == "" {
+		var addrs []common.Address
+		keys, _, addrs = smilocommon.GenerateKeys(numOfFullnodes)
+		bc.setupGenesis(addrs)
+	} else {
+		if len(bc.spareKeys) < numOfFullnodes {
+			return fmt.Errorf("only %d funded keys are left, cannot add %d fullnodes", len(bc.spareKeys), numOfFullnodes)
+		}
+		keys, bc.spareKeys = bc.spareKeys[:numOfFullnodes], bc.spareKeys[numOfFullnodes:]
+	}
 	if err = bc.setupFullnodes(ips, keys, 0, bc.opts...); err != nil {
 		return err
 	}
@@ -532,6 +553,10 @@ func (bc *blockchain) setupGenesis(addrs []common.Address) {
 		for _, acc := range bc.accounts {
 			allocAddrs = append(allocAddrs, acc.Address)
 		}
+		// Sport only accepts the proposal of an account which holds the minimum funds
+		spareKeys, _, spareAddrs := smilocommon.GenerateKeys(spareFullnodes)
+		bc.spareKeys = spareKeys
+		allocAddrs = append(allocAddrs, spareAddrs...)
 		bc.genesisFile = genesis.NewFile(bc.isSmilo,
 			genesis.Fullnodes(addrs...),
 			genesis.Alloc(allocAddrs, balance),
@@ -679,6 +704,9 @@ func (ctn *vaultNetwork) Start() error {
 			return err
 		}
 	}
+	// A vault which was queried before it was up is retried after 13s, and private
+	// payloads can only be sent once the recipients' keys are known.
+	time.Sleep(vaultDiscoveryTime)
 	return nil
 }
 
