@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"sync"
 	"time"
 
 	. "github.com/onsi/ginkgo"
@@ -30,6 +31,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 
+	tests "go-smilo/src/blockchain/regression"
 	"go-smilo/src/blockchain/regression/src/client"
 	"go-smilo/src/blockchain/regression/src/container"
 	"go-smilo/src/blockchain/smilobft/core/types"
@@ -58,6 +60,16 @@ var _ = Describe("SFS-08: Private transaction", func() {
 		Expect(err).To(BeNil())
 		Expect(blockchain).ToNot(BeNil())
 		Expect(blockchain.Start(true)).To(BeNil())
+
+		// The nodes start a few seconds apart and need some round changes before
+		// the first commit, far longer than the specs wait for a receipt.
+		started := time.Now()
+		tests.WaitFor(blockchain.Fullnodes(), func(geth container.Ethereum, wg *sync.WaitGroup) {
+			defer GinkgoRecover()
+			defer wg.Done()
+			Expect(geth.WaitForBlocks(2, 2*time.Minute)).To(BeNil())
+		})
+		fmt.Println("chain is producing blocks after", time.Since(started).Round(time.Second))
 	})
 
 	AfterEach(func() {

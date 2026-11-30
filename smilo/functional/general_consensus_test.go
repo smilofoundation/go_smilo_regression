@@ -177,7 +177,7 @@ var _ = Describe("SFS-01: General consensus", func() {
 								return
 							}
 						}
-						lastBlockTime = header.Time.Int64()
+						lastBlockTime = int64(header.Time)
 					}
 					errc <- nil
 				}(geth)

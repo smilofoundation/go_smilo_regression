@@ -44,7 +44,7 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/cmd/utils"
 	ethtypes "go-smilo/src/blockchain/smilobft/core/types"
-	"go-smilo/src/blockchain/smilobft/p2p/discover"
+	"go-smilo/src/blockchain/smilobft/p2p/enode"
 
 	"go-smilo/src/blockchain/regression/src/client"
 	istcommon "go-smilo/src/blockchain/regression/src/common"
@@ -138,7 +138,7 @@ type ethereum struct {
 	wsPort      string
 	hostName    string
 	containerID string
-	node        *discover.Node
+	node        *enode.Node
 	accounts    []common.Address
 	password    string
 
@@ -167,7 +167,7 @@ func (eth *ethereum) Init(genesisFile string) error {
 		genesisFile + ":" + filepath.Join("/", genesis.FileName),
 	}
 	if eth.dataDir != "" {
-		binds = append(binds, eth.dataDir+":"+utils.DataDirFlag.Value.Value)
+		binds = append(binds, eth.dataDir+":"+string(utils.DataDirFlag.Value))
 	}
 
 	resp, err := eth.dockerClient.ContainerCreate(context.Background(),
@@ -176,7 +176,7 @@ func (eth *ethereum) Init(genesisFile string) error {
 			Cmd: []string{
 				"init",
 				"--" + utils.DataDirFlag.Name,
-				utils.DataDirFlag.Value.Value,
+				string(utils.DataDirFlag.Value),
 				filepath.Join("/", genesis.FileName),
 			},
 		},
@@ -268,7 +268,7 @@ func (eth *ethereum) Start() error {
 	var binds []string
 	binds = append(binds, eth.dockerBinds...)
 	if eth.dataDir != "" {
-		binds = append(binds, eth.dataDir+":"+utils.DataDirFlag.Value.Value)
+		binds = append(binds, eth.dataDir+":"+string(utils.DataDirFlag.Value))
 	}
 
 	var networkingConfig *network.NetworkingConfig
@@ -340,11 +340,7 @@ func (eth *ethereum) Start() error {
 	}
 
 	if eth.key != nil {
-		eth.node = discover.NewNode(
-			discover.PubkeyID(&eth.key.PublicKey),
-			net.ParseIP(containerIP),
-			0,
-			uint16(utils.ListenPortFlag.Value))
+		eth.node = enode.NewV4(&eth.key.PublicKey, net.ParseIP(containerIP), utils.ListenPortFlag.Value, 0)
 	}
 
 	return nil
@@ -409,7 +405,7 @@ func (eth *ethereum) NewClient() client.Client {
 
 func (eth *ethereum) NodeAddress() string {
 	if eth.node != nil {
-		return (*eth.node).String()
+		return eth.node.URLv4()
 	}
 
 	return ""
