@@ -19,6 +19,7 @@
 package container
 
 import (
+	"go-smilo/src/blockchain/smilobft/rpc"
 	"context"
 	"crypto/ecdsa"
 	"errors"
@@ -72,6 +73,7 @@ type Ethereum interface {
 	ContainerID() string
 	Host() string
 	NewClient() client.Client
+	DialRPC() (*rpc.Client, error)
 	ConsensusMonitor(err chan<- error, quit chan struct{})
 
 	WaitForProposed(expectedAddress common.Address, t time.Duration) error
