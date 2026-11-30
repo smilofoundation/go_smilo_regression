@@ -1,0 +1,120 @@
+package container
+
+import (
+	"crypto/ecdsa"
+	"encoding/json"
+	"fmt"
+	"io/ioutil"
+	"net"
+	"os"
+	"path/filepath"
+
+	"github.com/docker/docker/client"
+	"github.com/ethereum/go-ethereum/common"
+
+	smilocommon "go-smilo/src/blockchain/regression/src/common"
+	"go-smilo/src/blockchain/regression/src/genesis"
+	"go-smilo/src/blockchain/smilobft/cmd/utils"
+	"go-smilo/src/blockchain/smilobft/p2p/enode"
+	"go-smilo/src/blockchain/smilobft/rpc"
+)
+
+const tendermintChainID = 2017
+
+// NewTendermintBlockchain makes validators of a Tendermint chain, whose set is
+// kept by the default Autonity contract of the node. The funded accounts get a
+// balance in the genesis block too.
+func NewTendermintBlockchain(network *DockerNetwork, numOfValidators int, funded ...common.Address) (Blockchain, error) {
+	if network == nil {
+		return nil, fmt.Errorf("Docker network is required")
+	}
+	dockerClient, err := client.NewEnvClient()
+	if err != nil {
+		return nil, fmt.Errorf("failed to connect to the Docker daemon: %v", err)
+	}
+	bc := &blockchain{dockerNetwork: network, dockerClient: dockerClient}
+	bc.generateAccounts(numOfValidators)
+
+	// the genesis block names the validators by their address on the network
+	ips, err := network.GetFreeIPAddrs(numOfValidators)
+	if err != nil {
+		return nil, err
+	}
+	keys, _, addresses := smilocommon.GenerateKeys(numOfValidators)
+	for _, account := range bc.accounts {
+		funded = append(funded, account.Address)
+	}
+	if bc.genesisFile, err = writeTendermintGenesis(ips, keys, append(addresses, funded...)); err != nil {
+		return nil, err
+	}
+
+	bc.opts = []Option{
+		ImageRepository(GetGoSmiloImage()),
+		ImageTag("latest"),
+		DockerNetworkName(network.Name()),
+		DataDir("/data"),
+		WebSocket(),
+		WebSocketAddress("0.0.0.0"),
+		WebSocketAPI("admin,eth,net,web3,miner,txpool,debug,tendermint,aut"),
+		WebSocketOrigin("*"),
+		RPC(),
+		RPCAddress("0.0.0.0"),
+		RPCAPI("admin,eth,net,web3,miner,txpool,debug,tendermint,aut"),
+		RPCOrigin("*"),
+		NAT("any"),
+		NoDiscover(),
+		Etherbase("1a9afb711302c5f83b5902843d1c007a1a137632"),
+		Mine(),
+		SyncMode("full"),
+		Unlock(0),
+		AllowInsecureUnlock(),
+		Password("password.txt"),
+		Logging(true),
+	}
+	if err := bc.setupFullnodes(ips, keys, 0, bc.opts...); err != nil {
+		return nil, err
+	}
+	return bc, nil
+}
+
+func writeTendermintGenesis(ips []net.IP, keys []*ecdsa.PrivateKey, funded []common.Address) (string, error) {
+	var users []map[string]interface{}
+	for i, key := range keys {
+		url := enode.NewV4(&key.PublicKey, ips[i], utils.ListenPortFlag.Value, utils.ListenPortFlag.Value).URLv4()
+		users = append(users, map[string]interface{}{"enode": url, "type": "validator", "stake": 100})
+	}
+	alloc := map[string]interface{}{}
+	for _, address := range funded {
+		alloc[address.Hex()] = map[string]string{"balance": "0x100000000000000000000000000000000"}
+	}
+	data, err := json.MarshalIndent(map[string]interface{}{
+		"config": map[string]interface{}{
+			"chainId": tendermintChainID, "homesteadBlock": 0, "eip150Block": 0, "eip155Block": 0, "eip158Block": 0,
+			"byzantiumBlock": 0, "constantinopleBlock": 0, "petersburgBlock": 0, "istanbulBlock": 0,
+			"isSmilo": true, "isGas": true, "isGasRefunded": true,
+			"tendermint":       map[string]interface{}{},
+			"autonityContract": map[string]interface{}{"users": users, "minGasPrice": 0},
+		},
+		"difficulty": "0x1",
+		"gasLimit":   "0x20000000",
+		"alloc":      alloc,
+	}, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	// Finalize removes the directory of the genesis file
+	dir, err := smilocommon.GenerateRandomDir()
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, genesis.FileName)
+	return path, ioutil.WriteFile(path, data, 0600)
+}
+
+// DialRPC opens a connection for calls which the typed client does not have.
+func (eth *ethereum) DialRPC() (*rpc.Client, error) {
+	return rpc.Dial("ws://" + eth.Host() + ":" + eth.wsPort)
+}
