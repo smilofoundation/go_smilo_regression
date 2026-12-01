@@ -155,6 +155,14 @@ func KeyStore(dir string) Option {
 	}
 }
 
+// NetworkPreset starts the node with a network flag, such as --sport, whose
+// genesis block the node writes itself.
+func NetworkPreset(flag string) Option {
+	return func(eth *ethereum) {
+		eth.flags = append(eth.flags, flag)
+	}
+}
+
 func NetworkID(networkID string) Option {
 	return func(eth *ethereum) {
 		eth.flags = append(eth.flags, "--"+utils.NetworkIdFlag.Name)
