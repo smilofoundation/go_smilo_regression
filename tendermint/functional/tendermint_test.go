@@ -12,6 +12,7 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 
 	"go-smilo/src/blockchain/regression/src/container"
+	ethereum "go-smilo/src/blockchain/smilobft"
 	"go-smilo/src/blockchain/smilobft/core/types"
 )
 
@@ -131,5 +132,18 @@ var _ = Describe("TDM-01: Tendermint with the Autonity contract", func() {
 
 		Expect(nodes[2].Start()).To(BeNil())
 		Expect(nodes[0].WaitForBlocks(3, 3*time.Minute)).To(BeNil(), "and go on when the third is back")
+	})
+
+	// go-smilo failed both with "insufficient balance for transfer" up to v1.9.13.0
+	It("TDM-01-05: estimates and calls value sent to a new account", func() {
+		client := blockchain.Fullnodes()[1].NewClient()
+		defer client.Close()
+		nobody := common.HexToAddress("0x00000000000000000000000000000000000000bb")
+		msg := ethereum.CallMsg{From: sender, To: &nobody, Value: big.NewInt(1)}
+		gas, err := client.EstimateGas(context.Background(), msg)
+		Expect(err).To(BeNil())
+		Expect(gas).To(Equal(uint64(21000)))
+		_, err = client.CallContract(context.Background(), msg, nil)
+		Expect(err).To(BeNil())
 	})
 })

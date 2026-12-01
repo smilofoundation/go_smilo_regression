@@ -246,7 +246,7 @@ func (eth *ethereum) Start() error {
 	portBindings := nat.PortMap{}
 
 	if eth.rpcPort != "" {
-		port := fmt.Sprintf("%d", utils.RPCPortFlag.Value)
+		port := fmt.Sprintf("%d", utils.HTTPPortFlag.Value)
 		exposedPorts[nat.Port(port)] = struct{}{}
 		portBindings[nat.Port(port)] = []nat.PortBinding{
 			{

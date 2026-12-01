@@ -213,35 +213,35 @@ func Port(port int) Option {
 
 func RPC() Option {
 	return func(eth *ethereum) {
-		eth.flags = append(eth.flags, "--"+utils.RPCEnabledFlag.Name)
+		eth.flags = append(eth.flags, "--"+utils.HTTPEnabledFlag.Name)
 	}
 }
 
 func RPCAddress(address string) Option {
 	return func(eth *ethereum) {
-		eth.flags = append(eth.flags, "--"+utils.RPCListenAddrFlag.Name)
+		eth.flags = append(eth.flags, "--"+utils.HTTPListenAddrFlag.Name)
 		eth.flags = append(eth.flags, address)
 	}
 }
 
 func RPCAPI(apis string) Option {
 	return func(eth *ethereum) {
-		eth.flags = append(eth.flags, "--"+utils.RPCApiFlag.Name)
+		eth.flags = append(eth.flags, "--"+utils.HTTPApiFlag.Name)
 		eth.flags = append(eth.flags, apis)
 	}
 }
 
 func RPCPort(port int) Option {
 	return func(eth *ethereum) {
-		utils.RPCPortFlag.Value = port
-		eth.flags = append(eth.flags, "--"+utils.RPCPortFlag.Name)
+		utils.HTTPPortFlag.Value = port
+		eth.flags = append(eth.flags, "--"+utils.HTTPPortFlag.Name)
 		eth.flags = append(eth.flags, fmt.Sprintf("%d", port))
 	}
 }
 
 func RPCOrigin(origins string) Option {
 	return func(eth *ethereum) {
-		eth.flags = append(eth.flags, "--"+utils.RPCCORSDomainFlag.Name)
+		eth.flags = append(eth.flags, "--"+utils.HTTPCORSDomainFlag.Name)
 		eth.flags = append(eth.flags, origins)
 	}
 }
