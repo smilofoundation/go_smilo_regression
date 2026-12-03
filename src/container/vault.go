@@ -19,6 +19,7 @@
 package container
 
 import (
+	"errors"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -272,6 +273,15 @@ func (ct *vault) GenerateKey() (localWorkDir string, err error) {
 	return "", nil
 }
 
+// vaultStartAttempts is how many times a blackbox is started before the start is given up.
+const vaultStartAttempts = 3
+
+// errNoSocket is the error of a blackbox which is running and did not create its socket.
+// The blackbox binaries of the images have a fault which lets one start like that now and
+// then (fixed in Smilo-blackbox, the binaries are not rebuilt yet), and it failed the setup
+// of a spec: starting that container again is what works.
+var errNoSocket = errors.New("blackbox did not create its socket")
+
 func (ct *vault) Start() error {
 	defer func() {
 		if ct.logging {
@@ -279,6 +289,22 @@ func (ct *vault) Start() error {
 		}
 	}()
 
+	var err error
+	for attempt := 1; attempt <= vaultStartAttempts; attempt++ {
+		if err = ct.start(); !errors.Is(err, errNoSocket) {
+			return err
+		}
+		log.Warn("Blackbox did not create its socket, starting it again", "attempt", attempt, "of", vaultStartAttempts)
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		if rmErr := ct.client.ContainerRemove(ctx, ct.containerID, types.ContainerRemoveOptions{Force: true}); rmErr != nil {
+			log.Error("Failed to remove the blackbox container which did not start", "err", rmErr)
+		}
+		cancel()
+	}
+	return err
+}
+
+func (ct *vault) start() error {
 	if err := ct.writeBlackboxConfig(); err != nil {
 		log.Error("Failed to write blackbox config", "err", err)
 		return err
@@ -339,7 +365,7 @@ func (ct *vault) Start() error {
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
-	return fmt.Errorf("blackbox did not create its socket %s", socket)
+	return fmt.Errorf("%w %s", errNoSocket, socket)
 }
 
 func (ct *vault) Stop() error {
