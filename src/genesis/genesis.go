@@ -48,10 +48,14 @@ func New(options ...Option) *core.Genesis {
 		Alloc:      make(core.GenesisAlloc),
 		Config: &params.ChainConfig{
 			ChainID:        big.NewInt(2017),
-			HomesteadBlock: big.NewInt(1),
-			EIP150Block:    big.NewInt(2),
-			EIP155Block:    big.NewInt(3),
-			EIP158Block:    big.NewInt(3),
+			// The forks are on from the genesis block, as in the networks of go-smilo. A node
+			// signs with the chain id only once EIP-155 is on, and go-ethereum 1.10.0 refuses
+			// a transaction without replay protection over RPC: a transaction of a spec
+			// which was sent at block 2 was signed without it.
+			HomesteadBlock: big.NewInt(0),
+			EIP150Block:    big.NewInt(0),
+			EIP155Block:    big.NewInt(0),
+			EIP158Block:    big.NewInt(0),
 			Sport: &params.SportConfig{
 				SpeakerPolicy: uint64(sport.DefaultConfig.SpeakerPolicy),
 				Epoch:         sport.DefaultConfig.Epoch,
