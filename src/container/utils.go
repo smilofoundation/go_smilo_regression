@@ -45,7 +45,7 @@ func GetSpeaker(header *types.Header) common.Address {
 		return common.Address{}
 	}
 
-	extra, err := hexutil.Decode(common.ToHex(header.Extra))
+	extra, err := hexutil.Decode(hexutil.Encode(header.Extra))
 	if err != nil {
 		log.Error("Decode, hexutil.Decode error %v", err)
 		return common.Address{}
