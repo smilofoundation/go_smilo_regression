@@ -11,6 +11,7 @@ import (
 
 	"github.com/docker/docker/client"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
 
 	smilocommon "go-smilo/src/blockchain/regression/src/common"
 	"go-smilo/src/blockchain/regression/src/genesis"
@@ -78,10 +79,14 @@ func NewTendermintBlockchain(network *DockerNetwork, numOfValidators int, funded
 }
 
 func writeTendermintGenesis(ips []net.IP, keys []*ecdsa.PrivateKey, funded []common.Address) (string, error) {
-	var users []map[string]interface{}
+	// The validators of the delegated proof of stake contract (Autonity 0.10.1): the node key is the
+	// validator, the account of the key its treasury.
+	var validators []map[string]interface{}
 	for i, key := range keys {
 		url := enode.NewV4(&key.PublicKey, ips[i], utils.ListenPortFlag.Value, utils.ListenPortFlag.Value).URLv4()
-		users = append(users, map[string]interface{}{"enode": url, "type": "validator", "stake": 100})
+		validators = append(validators, map[string]interface{}{
+			"enode": url, "treasury": crypto.PubkeyToAddress(key.PublicKey).Hex(), "bondedStake": 100,
+		})
 	}
 	alloc := map[string]interface{}{}
 	for _, address := range funded {
@@ -93,7 +98,10 @@ func writeTendermintGenesis(ips []net.IP, keys []*ecdsa.PrivateKey, funded []com
 			"byzantiumBlock": 0, "constantinopleBlock": 0, "petersburgBlock": 0, "istanbulBlock": 0,
 			"isSmilo": true, "isGas": true, "isGasRefunded": true,
 			"tendermint":       map[string]interface{}{},
-			"autonityContract": map[string]interface{}{"users": users, "minGasPrice": 0},
+			"autonityContract": map[string]interface{}{
+				"validators": validators, "minBaseFee": 0, "blockPeriod": 1,
+				"epochPeriod": 30, "unbondingPeriod": 60, "maxCommitteeSize": 21,
+			},
 		},
 		"difficulty": "0x1",
 		"gasLimit":   "0x20000000",
