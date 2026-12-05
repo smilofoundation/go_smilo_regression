@@ -79,13 +79,15 @@ func NewTendermintBlockchain(network *DockerNetwork, numOfValidators int, funded
 }
 
 func writeTendermintGenesis(ips []net.IP, keys []*ecdsa.PrivateKey, funded []common.Address) (string, error) {
-	// The validators of the delegated proof of stake contract (Autonity 0.10.1): the node key is the
-	// validator, the account of the key its treasury.
+	// The validators of the delegated proof of stake contract (Autonity 0.12.0): the node key is the
+	// validator, the account of the key its treasury and its oracle account (the contract of the oracle
+	// takes the oracle accounts of the validators as its voters).
 	var validators []map[string]interface{}
 	for i, key := range keys {
 		url := enode.NewV4(&key.PublicKey, ips[i], utils.ListenPortFlag.Value, utils.ListenPortFlag.Value).URLv4()
 		validators = append(validators, map[string]interface{}{
 			"enode": url, "treasury": crypto.PubkeyToAddress(key.PublicKey).Hex(), "bondedStake": 100,
+			"oracleAddress": crypto.PubkeyToAddress(key.PublicKey).Hex(),
 		})
 	}
 	alloc := map[string]interface{}{}
@@ -97,7 +99,7 @@ func writeTendermintGenesis(ips []net.IP, keys []*ecdsa.PrivateKey, funded []com
 			"chainId": tendermintChainID, "homesteadBlock": 0, "eip150Block": 0, "eip155Block": 0, "eip158Block": 0,
 			"byzantiumBlock": 0, "constantinopleBlock": 0, "petersburgBlock": 0, "istanbulBlock": 0,
 			"isSmilo": true, "isGas": true, "isGasRefunded": true,
-			"tendermint":       map[string]interface{}{},
+			"tendermint": map[string]interface{}{},
 			"autonityContract": map[string]interface{}{
 				"validators": validators, "minBaseFee": 0, "blockPeriod": 1,
 				"epochPeriod": 30, "unbondingPeriod": 60, "maxCommitteeSize": 21,
