@@ -22,6 +22,8 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"fmt"
+	"github.com/ethereum/go-ethereum/crypto"
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
 	"io/ioutil"
 	"math/big"
 	"net"
@@ -344,6 +346,8 @@ type blockchain struct {
 	accounts      []accounts.Account
 	keystorePath  string
 	spareKeys     []*ecdsa.PrivateKey // funded in genesis, for fullnodes added later
+	// the BLS keys of the validators of a Tendermint chain, by the address of the node key
+	consensusKeys map[common.Address]blst.SecretKey
 }
 
 func (bc *blockchain) AddFullnodes(numOfFullnodes int) ([]Ethereum, error) {
@@ -579,6 +583,9 @@ func (bc *blockchain) setupFullnodes(ips []net.IP, keys []*ecdsa.PrivateKey, off
 		opts = append(opts, HostDataDir(dataDir))
 		opts = append(opts, HostWebSocketPort(freeport.GetPort()))
 		opts = append(opts, Key(keys[i]))
+		if consensusKey, ok := bc.consensusKeys[crypto.PubkeyToAddress(keys[i].PublicKey)]; ok {
+			opts = append(opts, ConsensusKey(consensusKey))
+		}
 		opts = append(opts, HostIP(ips[i]))
 
 		accounts := bc.accounts[i+offset : i+offset+1]

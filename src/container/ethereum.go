@@ -19,11 +19,12 @@
 package container
 
 import (
-	"go-smilo/src/blockchain/smilobft/rpc"
 	"context"
 	"crypto/ecdsa"
 	"errors"
 	"fmt"
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
+	"go-smilo/src/blockchain/smilobft/rpc"
 	"io"
 	"io/ioutil"
 	"math/big"
@@ -154,6 +155,7 @@ type ethereum struct {
 	dockerNetworkName string
 
 	key          *ecdsa.PrivateKey
+	consensusKey blst.SecretKey // the BLS key of a validator of a Tendermint chain, nil on the other chains
 	logging      bool
 	dockerClient *docker.Client
 }
@@ -163,6 +165,11 @@ var errCancelled = errors.New("build cancelled")
 func (eth *ethereum) Init(genesisFile string) error {
 	if err := istcommon.SaveNodeKey(eth.key, eth.dataDir); err != nil {
 		return err
+	}
+	if eth.consensusKey != nil {
+		if err := istcommon.SaveAutonityKeys(eth.key, eth.consensusKey, eth.dataDir); err != nil {
+			return err
+		}
 	}
 
 	binds := []string{

@@ -22,6 +22,8 @@ import (
 	"crypto/ecdsa"
 	"crypto/rand"
 	"fmt"
+	"go-smilo/src/blockchain/smilobft/crypto/autcrypto"
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
 	"io/ioutil"
 	"os"
 	"path/filepath"
@@ -37,6 +39,8 @@ const (
 	defaultLocalDir  = "/tmp/gdata"
 	clientIdentifier = "geth"
 	nodekeyFileName  = "nodekey"
+	// the file of the keys of a Tendermint node, see node.Config.AutonityKeys
+	autonityKeysFileName = "autonitykeys"
 )
 
 func GenerateRandomDir() (string, error) {
@@ -108,6 +112,23 @@ func SaveNodeKey(key *ecdsa.PrivateKey, dataDir string) error {
 	keyfile := filepath.Join(keyDir, nodekeyFileName)
 	if err := crypto.SaveECDSA(keyfile, key); err != nil {
 		log.Error("Failed to persist node key", "file", keyfile, "err", err)
+		return err
+	}
+	return nil
+}
+
+// SaveAutonityKeys writes the keys file of a node of a Tendermint chain (Autonity 0.13.0): the node key and the
+// consensus key (BLS) in one file, next to the node key file of the earlier releases.
+func SaveAutonityKeys(key *ecdsa.PrivateKey, consensusKey blst.SecretKey, dataDir string) error {
+	keyDir := filepath.Join(dataDir, clientIdentifier)
+	if err := os.MkdirAll(keyDir, 0700); err != nil {
+		log.Error("Failed to create dir", "dir", keyDir, "err", err)
+		return err
+	}
+
+	keyfile := filepath.Join(keyDir, autonityKeysFileName)
+	if err := autcrypto.SaveAutonityKeys(keyfile, key, consensusKey); err != nil {
+		log.Error("Failed to persist the keys of the node", "file", keyfile, "err", err)
 		return err
 	}
 	return nil

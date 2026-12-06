@@ -4,10 +4,14 @@ import (
 	"crypto/ecdsa"
 	"encoding/json"
 	"fmt"
+	"github.com/ethereum/go-ethereum/common/hexutil"
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
+	"go-smilo/src/blockchain/smilobft/node"
 	"io/ioutil"
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 
 	"github.com/docker/docker/client"
 	"github.com/ethereum/go-ethereum/common"
@@ -42,10 +46,20 @@ func NewTendermintBlockchain(network *DockerNetwork, numOfValidators int, funded
 		return nil, err
 	}
 	keys, _, addresses := smilocommon.GenerateKeys(numOfValidators)
+	// every validator has a consensus key (BLS, Autonity 0.13.0), which the genesis block names and the node
+	// reads from its keys file
+	bc.consensusKeys = make(map[common.Address]blst.SecretKey)
+	consensusKeys := make([]blst.SecretKey, len(keys))
+	for i, key := range keys {
+		if consensusKeys[i], err = blst.RandKey(); err != nil {
+			return nil, err
+		}
+		bc.consensusKeys[crypto.PubkeyToAddress(key.PublicKey)] = consensusKeys[i]
+	}
 	for _, account := range bc.accounts {
 		funded = append(funded, account.Address)
 	}
-	if bc.genesisFile, err = writeTendermintGenesis(ips, keys, append(addresses, funded...)); err != nil {
+	if bc.genesisFile, err = writeTendermintGenesis(ips, keys, consensusKeys, append(addresses, funded...)); err != nil {
 		return nil, err
 	}
 
@@ -78,16 +92,19 @@ func NewTendermintBlockchain(network *DockerNetwork, numOfValidators int, funded
 	return bc, nil
 }
 
-func writeTendermintGenesis(ips []net.IP, keys []*ecdsa.PrivateKey, funded []common.Address) (string, error) {
+func writeTendermintGenesis(ips []net.IP, keys []*ecdsa.PrivateKey, consensusKeys []blst.SecretKey, funded []common.Address) (string, error) {
 	// The validators of the delegated proof of stake contract (Autonity 0.12.0): the node key is the
 	// validator, the account of the key its treasury and its oracle account (the contract of the oracle
 	// takes the oracle accounts of the validators as its voters).
 	var validators []map[string]interface{}
 	for i, key := range keys {
-		url := enode.NewV4(&key.PublicKey, ips[i], utils.ListenPortFlag.Value, utils.ListenPortFlag.Value).URLv4()
+		// the enode has the endpoint of the consensus network (acn) too
+		url := enode.AppendConsensusEndpoint(ips[i].String(), strconv.Itoa(node.DefaultATCPortInt),
+			enode.NewV4(&key.PublicKey, ips[i], utils.ListenPortFlag.Value, utils.ListenPortFlag.Value).URLv4())
 		validators = append(validators, map[string]interface{}{
 			"enode": url, "treasury": crypto.PubkeyToAddress(key.PublicKey).Hex(), "bondedStake": 100,
 			"oracleAddress": crypto.PubkeyToAddress(key.PublicKey).Hex(),
+			"consensusKey":  hexutil.Encode(consensusKeys[i].PublicKey().Marshal()),
 		})
 	}
 	alloc := map[string]interface{}{}
