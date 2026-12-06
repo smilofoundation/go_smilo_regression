@@ -21,6 +21,7 @@ package container
 import (
 	"crypto/ecdsa"
 	"fmt"
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
 	"net"
 	"path/filepath"
 
@@ -114,6 +115,14 @@ func DockerBinds(binds []string) Option {
 func Key(key *ecdsa.PrivateKey) Option {
 	return func(eth *ethereum) {
 		eth.key = key
+	}
+}
+
+// ConsensusKey is the BLS key of a validator of a Tendermint chain (Autonity 0.13.0), which the node reads from
+// its keys file with the node key.
+func ConsensusKey(key blst.SecretKey) Option {
+	return func(eth *ethereum) {
+		eth.consensusKey = key
 	}
 }
 
