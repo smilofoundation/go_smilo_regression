@@ -19,6 +19,7 @@
 package container
 
 import (
+	"reflect"
 	"crypto/ecdsa"
 	"fmt"
 	"go-smilo/src/blockchain/smilobft/crypto/blst"
@@ -128,7 +129,8 @@ func ConsensusKey(key blst.SecretKey) Option {
 
 func DataDir(dir string) Option {
 	return func(eth *ethereum) {
-		utils.DataDirFlag.Value = utils.DirectoryString(dir)
+		// the type of the value (flags.DirectoryString) is in an internal package of go-smilo since the node moved to urfave/cli v2
+		reflect.ValueOf(&utils.DataDirFlag.Value).Elem().SetString(dir)
 		eth.flags = append(eth.flags, "--"+utils.DataDirFlag.Name)
 		eth.flags = append(eth.flags, dir)
 
