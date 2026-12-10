@@ -56,6 +56,9 @@ import (
 const (
 	healthCheckRetryCount = 60
 	healthCheckRetryDelay = 2 * time.Second
+
+	// startAttempts is how many times a node is started when docker cannot bind its host ports.
+	startAttempts = 5
 )
 
 var (
@@ -242,13 +245,8 @@ func logCancellationError(msg string) {
 	log.Debug(fmt.Sprintf("Build cancelled %s", msg))
 }
 
-func (eth *ethereum) Start() error {
-	defer func() {
-		if eth.logging {
-			go eth.showLog(context.Background())
-		}
-	}()
-
+// createAndStartContainer creates the container of the node with its published ports and starts it.
+func (eth *ethereum) createAndStartContainer() error {
 	exposedPorts := nat.PortSet{}
 	portBindings := nat.PortMap{}
 
@@ -315,6 +313,54 @@ func (eth *ethereum) Start() error {
 	err = eth.dockerClient.ContainerStart(context.Background(), eth.containerID, types.ContainerStartOptions{})
 	if err != nil {
 		log.Error("Failed to start container", "ip", eth.ip, "err", err)
+		return err
+	}
+	return nil
+}
+
+// discardContainer removes the container which was created and could not start.
+func (eth *ethereum) discardContainer() {
+	if eth.containerID == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := eth.dockerClient.ContainerRemove(ctx, eth.containerID, types.ContainerRemoveOptions{Force: true}); err != nil {
+		log.Error("Failed to remove the container which did not start", "id", eth.containerID, "err", err)
+	}
+	eth.containerID = ""
+}
+
+// takeOtherHostPorts chooses new host ports for the ports which the node publishes.
+func (eth *ethereum) takeOtherHostPorts() {
+	if eth.rpcPort != "" {
+		eth.rpcPort = fmt.Sprintf("%d", freeHostPort())
+	}
+	if eth.wsPort != "" {
+		eth.wsPort = fmt.Sprintf("%d", freeHostPort())
+	}
+}
+
+func (eth *ethereum) Start() error {
+	defer func() {
+		if eth.logging {
+			go eth.showLog(context.Background())
+		}
+	}()
+
+	err := eth.createAndStartContainer()
+	for attempt := 1; attempt < startAttempts && err != nil && isPortCollision(err); attempt++ {
+		// The host port was free when it was chosen, and somebody took it before docker could
+		// bind it (a socket of the host, or of a test of this process). The container which was
+		// created is of no use: remove it, publish on other ports and start again.
+		rpcPort, wsPort := eth.rpcPort, eth.wsPort
+		eth.discardContainer()
+		eth.takeOtherHostPorts()
+		log.Warn("A host port was taken before docker could bind it, starting again on another one",
+			"attempt", attempt, "rpc", rpcPort, "ws", wsPort, "newRpc", eth.rpcPort, "newWs", eth.wsPort, "err", err)
+		err = eth.createAndStartContainer()
+	}
+	if err != nil {
 		return err
 	}
 

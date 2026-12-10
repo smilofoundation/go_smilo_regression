@@ -19,6 +19,8 @@
 package container
 
 import (
+	"fmt"
+	"net"
 	"testing"
 
 	"github.com/docker/docker/client"
@@ -57,5 +59,47 @@ func TestEthereumContainer(t *testing.T) {
 	err = geth.Stop()
 	if err != nil {
 		t.Error(err)
+	}
+}
+
+// A host port which is taken between the moment it is chosen and the bind of docker must not fail the
+// start of the node: the harness takes another port (it failed specs with "port is already allocated").
+func TestStartTakesAnotherPortWhenTheHostPortIsTaken(t *testing.T) {
+	dockerClient, err := client.NewEnvClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// the port is held by a socket of the host while the node starts
+	l, err := net.Listen("tcp", "0.0.0.0:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	taken := l.Addr().(*net.TCPAddr).Port
+
+	geth := NewEthereum(
+		dockerClient,
+		ImageRepository(GetGoSmiloImage()),
+		ImageTag("latest"),
+		DataDir("/data"),
+		WebSocket(),
+		WebSocketAddress("0.0.0.0"),
+		WebSocketAPI("admin,eth,net,web3,personal"),
+		HostWebSocketPort(taken),
+		WebSocketOrigin("*"),
+		NoDiscover(),
+	)
+
+	if err := geth.Start(); err != nil {
+		t.Fatalf("the node did not start on another port: %v", err)
+	}
+	defer geth.Stop()
+
+	if geth.wsPort == fmt.Sprintf("%d", taken) {
+		t.Fatalf("the node still publishes the taken port %d", taken)
+	}
+	if !geth.Running() {
+		t.Error("geth should be running")
 	}
 }

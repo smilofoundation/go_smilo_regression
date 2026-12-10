@@ -463,7 +463,7 @@ func (bc *blockchain) CreateNodes(num int, options ...Option) (nodes []Ethereum,
 			return nil, err
 		}
 		opts = append(opts, HostDataDir(dataDir))
-		opts = append(opts, HostWebSocketPort(freeport.GetPort()))
+		opts = append(opts, HostWebSocketPort(freeHostPort()))
 		opts = append(opts, HostIP(ips[i]))
 		opts = append(opts, DockerNetworkName(bc.dockerNetwork.Name()))
 
@@ -581,7 +581,7 @@ func (bc *blockchain) setupFullnodes(ips []net.IP, keys []*ecdsa.PrivateKey, off
 			return err
 		}
 		opts = append(opts, HostDataDir(dataDir))
-		opts = append(opts, HostWebSocketPort(freeport.GetPort()))
+		opts = append(opts, HostWebSocketPort(freeHostPort()))
 		opts = append(opts, Key(keys[i]))
 		if consensusKey, ok := bc.consensusKeys[crypto.PubkeyToAddress(keys[i].PublicKey)]; ok {
 			opts = append(opts, ConsensusKey(consensusKey))
