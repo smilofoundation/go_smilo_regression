@@ -79,6 +79,12 @@ type Spec struct {
 	Tag      string
 	Network  string // the docker network the nodes share
 	SyncMode string // "full" (the default) or "snap"
+
+	// What a validator of a chain with its own engine needs (all optional).
+	Genesis string // the file of the genesis in the shared directory, "genesis.json" by default
+	NodeKey string // the hex of the node key: the validators of a BFT chain sign with it
+	Mine    bool   // start with --mine
+	APIs    string // more RPC modules for the HTTP endpoint (next to eth,net,web3,admin,txpool,debug)
 }
 
 // Node is a node which runs in docker.
@@ -90,6 +96,18 @@ type Node struct {
 
 	cli *docker.Client
 	id  string
+}
+
+func genesisFile(spec Spec) string {
+	if spec.Genesis != "" {
+		return spec.Genesis
+	}
+	return "genesis.json"
+}
+
+// WriteFile puts a file (another genesis) into the shared directory.
+func (d *Dir) WriteFile(name string, data []byte) error {
+	return os.WriteFile(filepath.Join(d.Path, name), data, 0o644)
 }
 
 func ensureImage(ctx context.Context, cli *docker.Client, image string) error {
@@ -126,7 +144,7 @@ func Start(ctx context.Context, cli *docker.Client, dir *Dir, spec Spec) (*Node,
 
 	// init: write the genesis block
 	created, err := cli.ContainerCreate(ctx, &container.Config{
-		Image: image, User: user, Cmd: []string{"--datadir", "/data", "init", "/work/genesis.json"},
+		Image: image, User: user, Cmd: []string{"--datadir", "/data", "init", "/work/" + genesisFile(spec)},
 	}, &container.HostConfig{Binds: binds}, nil, "")
 	if err != nil {
 		return nil, err
@@ -153,6 +171,10 @@ func Start(ctx context.Context, cli *docker.Client, dir *Dir, spec Spec) (*Node,
 	if sync == "" {
 		sync = "full"
 	}
+	apis := "eth,net,web3,admin,txpool,debug"
+	if spec.APIs != "" {
+		apis += "," + spec.APIs
+	}
 	httpPort, authPort := freeport.GetPort(), freeport.GetPort()
 	exposed := nat.PortSet{"8545/tcp": {}, "8551/tcp": {}}
 	bindings := nat.PortMap{
@@ -162,9 +184,18 @@ func Start(ctx context.Context, cli *docker.Client, dir *Dir, spec Spec) (*Node,
 	cmd := []string{
 		"--datadir", "/data", "--networkid", fmt.Sprint(ChainID), "--nodiscover", "--syncmode", sync, "--verbosity", "3",
 		"--port", fmt.Sprint(p2pPort),
-		"--http", "--http.addr", "0.0.0.0", "--http.port", "8545", "--http.api", "eth,net,web3,admin,txpool,debug",
+		"--http", "--http.addr", "0.0.0.0", "--http.port", "8545", "--http.api", apis,
 		"--http.vhosts", "*", "--http.corsdomain", "*",
 		"--authrpc.addr", "0.0.0.0", "--authrpc.port", "8551", "--authrpc.vhosts", "*", "--authrpc.jwtsecret", "/work/jwt.hex",
+	}
+	if spec.NodeKey != "" {
+		if err := os.WriteFile(filepath.Join(data, "nodekey"), []byte(spec.NodeKey), 0o644); err != nil {
+			return nil, err
+		}
+		cmd = append(cmd, "--nodekey", "/data/nodekey")
+	}
+	if spec.Mine {
+		cmd = append(cmd, "--mine", "--miner.threads", "1")
 	}
 	resp, err := cli.ContainerCreate(ctx, &container.Config{
 		Hostname: spec.Name, Image: image, User: user, Cmd: cmd, ExposedPorts: exposed,
