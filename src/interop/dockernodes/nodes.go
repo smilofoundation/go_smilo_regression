@@ -19,6 +19,7 @@ import (
 	"github.com/docker/docker/api/types/network"
 	docker "github.com/docker/docker/client"
 	"github.com/docker/go-connections/nat"
+	"github.com/ethereum/go-ethereum/log"
 	"github.com/phayes/freeport"
 
 	"go-smilo/src/blockchain/regression/src/interop"
@@ -175,12 +176,7 @@ func Start(ctx context.Context, cli *docker.Client, dir *Dir, spec Spec) (*Node,
 	if spec.APIs != "" {
 		apis += "," + spec.APIs
 	}
-	httpPort, authPort := freeport.GetPort(), freeport.GetPort()
 	exposed := nat.PortSet{"8545/tcp": {}, "8551/tcp": {}}
-	bindings := nat.PortMap{
-		"8545/tcp": {{HostIP: "127.0.0.1", HostPort: fmt.Sprint(httpPort)}},
-		"8551/tcp": {{HostIP: "127.0.0.1", HostPort: fmt.Sprint(authPort)}},
-	}
 	cmd := []string{
 		"--datadir", "/data", "--networkid", fmt.Sprint(ChainID), "--nodiscover", "--syncmode", sync, "--verbosity", "3",
 		"--port", fmt.Sprint(p2pPort),
@@ -197,17 +193,37 @@ func Start(ctx context.Context, cli *docker.Client, dir *Dir, spec Spec) (*Node,
 	if spec.Mine {
 		cmd = append(cmd, "--mine", "--miner.threads", "1")
 	}
-	resp, err := cli.ContainerCreate(ctx, &container.Config{
-		Hostname: spec.Name, Image: image, User: user, Cmd: cmd, ExposedPorts: exposed,
-	}, &container.HostConfig{Binds: binds, PortBindings: bindings},
-		&network.NetworkingConfig{EndpointsConfig: map[string]*network.EndpointSettings{spec.Network: {}}}, "")
-	if err != nil {
-		return nil, err
-	}
-	node := &Node{Name: spec.Name, cli: cli, id: resp.ID}
-	if err := cli.ContainerStart(ctx, resp.ID, types.ContainerStartOptions{}); err != nil {
+	// The host ports are taken by the harness before docker binds them: another container or a socket of the host can take one in
+	// between ("Bind for 127.0.0.1:41591 failed: port is already allocated"). That is not a failure of the node: the container is
+	// removed, other ports are taken and the start is tried again, as container.Start does for the other specs.
+	var (
+		resp               container.ContainerCreateCreatedBody
+		node               *Node
+		httpPort, authPort int
+	)
+	for attempt := 1; ; attempt++ {
+		httpPort, authPort = freeport.GetPort(), freeport.GetPort()
+		bindings := nat.PortMap{
+			"8545/tcp": {{HostIP: "127.0.0.1", HostPort: fmt.Sprint(httpPort)}},
+			"8551/tcp": {{HostIP: "127.0.0.1", HostPort: fmt.Sprint(authPort)}},
+		}
+		resp, err = cli.ContainerCreate(ctx, &container.Config{
+			Hostname: spec.Name, Image: image, User: user, Cmd: cmd, ExposedPorts: exposed,
+		}, &container.HostConfig{Binds: binds, PortBindings: bindings},
+			&network.NetworkingConfig{EndpointsConfig: map[string]*network.EndpointSettings{spec.Network: {}}}, "")
+		if err != nil {
+			return nil, err
+		}
+		node = &Node{Name: spec.Name, cli: cli, id: resp.ID}
+		err = cli.ContainerStart(ctx, resp.ID, types.ContainerStartOptions{})
+		if err == nil {
+			break
+		}
 		_ = node.Stop(ctx)
-		return nil, err
+		if !isPortCollision(err) || attempt >= maxStartAttempts {
+			return nil, err
+		}
+		log.Warn("A host port was taken before docker could bind it, starting again", "node", spec.Name, "attempt", attempt, "err", err)
 	}
 	secret, err := dir.secret()
 	if err != nil {
@@ -241,6 +257,18 @@ func Start(ctx context.Context, cli *docker.Client, dir *Dir, spec Spec) (*Node,
 		node.IP = n.IPAddress
 	}
 	return node, nil
+}
+
+// maxStartAttempts is how many times a node is started when docker cannot bind a host port.
+const maxStartAttempts = 5
+
+// isPortCollision tells that docker could not publish a port because the host uses it.
+func isPortCollision(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "port is already allocated") || strings.Contains(msg, "address already in use")
 }
 
 func containerLogs(ctx context.Context, cli *docker.Client, id string) string {
