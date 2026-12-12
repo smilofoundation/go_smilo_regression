@@ -82,10 +82,11 @@ type Spec struct {
 	SyncMode string // "full" (the default) or "snap"
 
 	// What a validator of a chain with its own engine needs (all optional).
-	Genesis string // the file of the genesis in the shared directory, "genesis.json" by default
-	NodeKey string // the hex of the node key: the validators of a BFT chain sign with it
-	Mine    bool   // start with --mine
-	APIs    string // more RPC modules for the HTTP endpoint (next to eth,net,web3,admin,txpool,debug)
+	Genesis string   // the file of the genesis in the shared directory, "genesis.json" by default
+	NodeKey string   // the hex of the node key: the validators of a BFT chain sign with it
+	Mine    bool     // start with --mine
+	APIs    string   // more RPC modules for the HTTP endpoint (next to eth,net,web3,admin,txpool,debug)
+	Args    []string // more arguments of geth, as they are (a file of the shared directory is /work/<name>)
 }
 
 // Node is a node which runs in docker.
@@ -193,6 +194,7 @@ func Start(ctx context.Context, cli *docker.Client, dir *Dir, spec Spec) (*Node,
 	if spec.Mine {
 		cmd = append(cmd, "--mine", "--miner.threads", "1")
 	}
+	cmd = append(cmd, spec.Args...)
 	// The host ports are taken by the harness before docker binds them: another container or a socket of the host can take one in
 	// between ("Bind for 127.0.0.1:41591 failed: port is already allocated"). That is not a failure of the node: the container is
 	// removed, other ports are taken and the start is tried again, as container.Start does for the other specs.
