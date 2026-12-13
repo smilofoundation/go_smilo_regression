@@ -25,6 +25,9 @@ import (
 // chain through the forks, and PUSH0 (EIP-3855, Spiral) is an invalid opcode in a block before the fork and runs after it.
 var _ = Describe("SFS-CLASSIC: the rules of Ethereum Classic in the proof of work engine", func() {
 	const miners = 3
+	// the block of Spiral: late enough that the first transaction is sent before it however long the set up of the containers takes (the
+	// miners make about a block a second: with 8 the first transaction came in at block 9 on a slow runner, SFS-CLASSIC-01 failed once in CI)
+	const spiral = 60
 	var (
 		ctx    = context.Background()
 		cli    *docker.Client
@@ -45,7 +48,7 @@ var _ = Describe("SFS-CLASSIC: the rules of Ethereum Classic in the proof of wor
 				"noSmiloPay": true,
 				"pow": map[string]interface{}{"classic": map[string]interface{}{
 					"eip160Block": 0, "ecip1041Block": 0, "ecip1017Block": 1, "ecip1017EraRounds": 4,
-					"eip3529Block": 5, "eip3541Block": 5, "eip3651Block": 8, "eip3855Block": 8, "eip3860Block": 8,
+					"eip3529Block": 5, "eip3541Block": 5, "eip3651Block": spiral, "eip3855Block": spiral, "eip3860Block": spiral,
 				}},
 			},
 			"difficulty": "0x40000", "gasLimit": "0x1c9c380", "alloc": alloc,
@@ -131,19 +134,19 @@ var _ = Describe("SFS-CLASSIC: the rules of Ethereum Classic in the proof of wor
 	It("SFS-CLASSIC-01: PUSH0 fails before the block of Spiral and runs after it, and the miners agree on the chain", func() {
 		initcode := []byte{0x5f, 0x5f, 0xf3} // PUSH0 PUSH0 RETURN
 		status, block := create(nodes[0], initcode)
-		Expect(block).To(BeNumerically("<", 8), "the first transaction came in before Spiral")
+		Expect(block).To(BeNumerically("<", spiral), "the first transaction came in before Spiral")
 		Expect(status).To(Equal(uint64(0)), "PUSH0 is not an opcode before Spiral")
 		for _, n := range nodes {
-			_, err := n.RPC.WaitHead(ctx, 10, 5*time.Minute)
+			_, err := n.RPC.WaitHead(ctx, spiral+2, 10*time.Minute)
 			Expect(err).To(BeNil(), n.Name)
 		}
 		status, block = create(nodes[1], initcode)
-		Expect(block).To(BeNumerically(">=", 8))
+		Expect(block).To(BeNumerically(">=", spiral))
 		Expect(status).To(Equal(uint64(1)), "PUSH0 runs from Spiral")
 		var want, got struct {
 			Hash string `json:"hash"`
 		}
-		target := hexutil.EncodeUint64(8)
+		target := hexutil.EncodeUint64(spiral)
 		Expect(nodes[0].RPC.Call(ctx, &want, "eth_getBlockByNumber", target, false)).To(BeNil())
 		for _, n := range nodes[1:] {
 			Expect(n.RPC.Call(ctx, &got, "eth_getBlockByNumber", target, false)).To(BeNil())
