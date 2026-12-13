@@ -256,10 +256,24 @@ var _ = Describe("SFS-ZBFT: the ZBFT consensus engine", func() {
 			Seed    common.Hash
 			Known   bool
 			Reveals []uint64
+			Pruned  bool
 		}
 		Expect(nodes[0].RPC.Call(ctx, &first, "zbft_getBeacon", 0)).To(BeNil())
 		Expect(first.Known).To(BeTrue())
-		Expect(first.Reveals).To(HaveLen(validators), "every member revealed in the epoch 0")
+		// the reveals of a finished epoch are deleted from the state once the seed has them: they are read from the headers
+		Expect(first.Pruned).To(BeTrue())
+		Expect(first.Reveals).To(BeEmpty())
+		revealed := map[uint64]bool{}
+		for number := uint64(1); number <= epoch; number++ {
+			var raw json.RawMessage
+			Expect(nodes[0].RPC.Call(ctx, &raw, "eth_getBlockByNumber", hexutil.EncodeUint64(number), false)).To(BeNil())
+			var h types.Header
+			Expect(json.Unmarshal(raw, &h)).To(BeNil())
+			if h.Reveal != nil {
+				revealed[h.Reveal.Index] = true
+			}
+		}
+		Expect(revealed).To(HaveLen(validators), "every member revealed in the epoch 0")
 		seeds := map[common.Hash]bool{first.Seed: true}
 		for e := 1; e <= 2; e++ {
 			var info struct {
