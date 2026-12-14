@@ -283,6 +283,13 @@ func containerLogs(ctx context.Context, cli *docker.Client, id string) string {
 	return string(data)
 }
 
+// ID is the id of the container of the node, and Client the docker client which started it: a spec which shapes the network of a node
+// (another container which shares its network namespace) or reads its statistics needs them.
+func (n *Node) ID() string { return n.id }
+
+// Client is the docker client of the node.
+func (n *Node) Client() *docker.Client { return n.cli }
+
 // Logs returns the last lines of the log of the node.
 func (n *Node) Logs(ctx context.Context) string { return containerLogs(ctx, n.cli, n.id) }
 
