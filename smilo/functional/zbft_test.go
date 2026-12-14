@@ -82,10 +82,12 @@ var _ = Describe("SFS-ZBFT: the ZBFT consensus engine", func() {
 				"byzantiumBlock": 0, "constantinopleBlock": 0, "petersburgBlock": 0,
 				"isSmilo": true, "isGas": true, "isGasRefunded": false,
 				"zbft": map[string]interface{}{
-					"block-period": 1, "epoch-period": epoch, "seat-size": seat, "unbonding-period": 10,
+					"block-period": 1, "epoch-period": epoch, "seat-size": seat, "unbonding-period": 30,
 					"transport": "engine", "term-length": 3000, "term-freeze": 60, "stakers": list,
 					// the rules of the paper are on in all the specs: the chain of the specs is a chain which enforces them
 					"slash-rule-bps": 2000, "innocence-window": 5, "accountability-range": 128, "accountability-delta": 5,
+					// and so is the oracle (SFS-ZBFT-06), with a round of 10 blocks
+					"oracle": map[string]interface{}{"symbols": []string{"AAA-USD"}, "vote-period": 10},
 				},
 			},
 			"difficulty": "0x1", "gasLimit": "0x20000000", "alloc": alloc,
@@ -328,6 +330,79 @@ var _ = Describe("SFS-ZBFT: the ZBFT consensus engine", func() {
 		// a report of the rules which is not a report is refused, and costs only the gas of its sender
 		r := receipt(send(stakers[0], 0, params.ZBFTStakingAddress, big.NewInt(0), []byte{0x06, 1, 2, 3}, 1_500_000))
 		Expect(r["status"]).To(Equal("0x0"))
+	})
+
+	It("SFS-ZBFT-06: the stakers vote a price with commit and reveal, the chain aggregates it by seats, the outlier is fined and a call reads the price", func() {
+		for _, n := range nodes {
+			_, err := n.RPC.WaitHead(ctx, 3, 3*time.Minute)
+			Expect(err).To(BeNil(), n.Name)
+		}
+		// the stakers 0 to 2 say 100, the staker 3 says 300 (an outlier)
+		reports := func(i int) []staking.Report {
+			p := int64(100)
+			if i == 3 {
+				p = 300
+			}
+			return []staking.Report{{Price: big.NewInt(p), Confidence: 100}}
+		}
+		pending := make([][]staking.Report, validators)
+		salts := make([]common.Hash, validators)
+		nonces := make([]uint64, validators)
+		var last uint64
+		for r := 0; r < 3; r++ {
+			// a round is 10 blocks: the votes are sent at its start
+			Eventually(func() uint64 { return head(nodes[0]) % 10 }, 2*time.Minute, 300*time.Millisecond).Should(BeNumerically("<=", 2))
+			Eventually(func() uint64 { return head(nodes[0]) % 10 }, 2*time.Minute, 300*time.Millisecond).Should(BeNumerically(">=", 1))
+			round := head(nodes[0])/10 + 1
+			// the four votes are sent at once, then the receipts are read: sent one by one they could cross the end of the round
+			hashes := make([]common.Hash, validators)
+			for i := 0; i < validators; i++ {
+				salt := common.BigToHash(big.NewInt(int64(1000)*int64(round) + int64(i)))
+				next := reports(i)
+				commit := staking.OracleCommit(big.NewInt(dockernodes.ChainID), addr(stakers[i]), salt, next)
+				hashes[i] = send(stakers[i], nonces[i], params.ZBFTStakingAddress, big.NewInt(0), staking.EncodeOracleVote(0x07, commit, salts[i], pending[i]), 300_000)
+				nonces[i]++
+				pending[i], salts[i] = next, salt
+			}
+			for i := 0; i < validators; i++ {
+				rec := receipt(hashes[i])
+				Expect(rec["status"]).To(Equal("0x1"), "the vote of the staker %d in the round %d", i, round)
+				bn, err := hexutil.DecodeUint64(rec["blockNumber"].(string))
+				Expect(err).To(BeNil())
+				Expect((bn-1)/10+1).To(Equal(round), "the vote is in its round")
+			}
+			last = round
+		}
+		for _, n := range nodes {
+			_, err := n.RPC.WaitHead(ctx, last*10+1, 3*time.Minute)
+			Expect(err).To(BeNil(), n.Name)
+		}
+		for _, n := range nodes {
+			var pi map[string]interface{}
+			Expect(n.RPC.Call(ctx, &pi, "zbft_getPrice", "AAA-USD")).To(BeNil())
+			Expect(pi["success"]).To(Equal(true), n.Name)
+			Expect(pi["price"]).To(Equal("0x64"), "the outlier is not in the price, on "+n.Name)
+			var out hexutil.Bytes
+			Expect(n.RPC.Call(ctx, &out, "eth_call", map[string]interface{}{
+				"to": params.ZBFTStakingAddress, "data": hexutil.Encode(append([]byte{0x08, 7}, "AAA-USD"...)),
+			}, "latest")).To(BeNil())
+			Expect(out).To(HaveLen(128))
+			Expect(new(big.Int).SetBytes(out[32:64]).Int64()).To(Equal(int64(100)), n.Name)
+		}
+		var st map[string]interface{}
+		Expect(nodes[0].RPC.Call(ctx, &st, "zbft_getStaker", addr(stakers[3]))).To(BeNil())
+		// the reveals of the two last rounds were aggregated: two fines of 10% of its seat (the cap)
+		Expect(st["debtOracle"]).To(Equal(hexutil.EncodeBig(new(big.Int).Div(big.NewInt(seat), big.NewInt(5)))), "the outlier is fined")
+		for i := 0; i < 3; i++ {
+			Expect(nodes[0].RPC.Call(ctx, &st, "zbft_getStaker", addr(stakers[i]))).To(BeNil())
+			Expect(st["debtOracle"]).To(Equal("0x0"), "the honest staker %d", i)
+		}
+		// and the keys of nobody are accused or guilty because of it
+		for _, k := range seals {
+			var guilty bool
+			Expect(nodes[0].RPC.Call(ctx, &guilty, "zbft_isGuilty", addr(k))).To(BeNil())
+			Expect(guilty).To(BeFalse())
+		}
 	})
 
 	It("SFS-ZBFT-04: with one validator down the chain goes on, with two down it stops", func() {
