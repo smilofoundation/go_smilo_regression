@@ -84,6 +84,8 @@ var _ = Describe("SFS-ZBFT: the ZBFT consensus engine", func() {
 				"zbft": map[string]interface{}{
 					"block-period": 1, "epoch-period": epoch, "seat-size": seat, "unbonding-period": 10,
 					"transport": "engine", "term-length": 3000, "term-freeze": 60, "stakers": list,
+					// the rules of the paper are on in all the specs: the chain of the specs is a chain which enforces them
+					"slash-rule-bps": 2000, "innocence-window": 5, "accountability-range": 128, "accountability-delta": 5,
 				},
 			},
 			"difficulty": "0x1", "gasLimit": "0x20000000", "alloc": alloc,
@@ -290,6 +292,42 @@ var _ = Describe("SFS-ZBFT: the ZBFT consensus engine", func() {
 			Expect(n.RPC.Call(ctx, &missed, "zbft_getMissed", addr(seals[0]))).To(BeNil())
 			Expect(missed).To(BeZero())
 		}
+	})
+
+	It("SFS-ZBFT-05: with the rules of the paper the chain records the hash of the committee of each epoch, an honest key is not accused, and a bad report is refused", func() {
+		for _, n := range nodes {
+			_, err := n.RPC.WaitHead(ctx, epoch+3, 4*time.Minute)
+			Expect(err).To(BeNil(), n.Name)
+		}
+		// the hash is the one of the ordered seal addresses of the committee, the same on every node, for the epoch 0 (the genesis) and 1
+		for e, first := range map[int]string{0: "0x1", 1: hexutil.EncodeUint64(epoch + 1)} {
+			var committee struct {
+				Members []struct{ Address common.Address }
+			}
+			Expect(nodes[0].RPC.Call(ctx, &committee, "zbft_getCommittee", first)).To(BeNil())
+			Expect(committee.Members).To(HaveLen(validators))
+			var seals []byte
+			for _, m := range committee.Members {
+				seals = append(seals, m.Address.Bytes()...)
+			}
+			for _, n := range nodes {
+				var hash *common.Hash
+				Expect(n.RPC.Call(ctx, &hash, "zbft_getCommitteeHash", e)).To(BeNil())
+				Expect(hash).NotTo(BeNil(), "%s has no committee hash of the epoch %d", n.Name, e)
+				Expect(*hash).To(Equal(crypto.Keccak256Hash(seals)), "the epoch %d on %s", e, n.Name)
+			}
+		}
+		for _, k := range seals {
+			var acc map[string]interface{}
+			Expect(nodes[0].RPC.Call(ctx, &acc, "zbft_getAccusation", addr(k))).To(BeNil())
+			Expect(acc).To(BeNil(), "no honest key is accused")
+			var guilty bool
+			Expect(nodes[0].RPC.Call(ctx, &guilty, "zbft_isGuilty", addr(k))).To(BeNil())
+			Expect(guilty).To(BeFalse())
+		}
+		// a report of the rules which is not a report is refused, and costs only the gas of its sender
+		r := receipt(send(stakers[0], 0, params.ZBFTStakingAddress, big.NewInt(0), []byte{0x06, 1, 2, 3}, 1_500_000))
+		Expect(r["status"]).To(Equal("0x0"))
 	})
 
 	It("SFS-ZBFT-04: with one validator down the chain goes on, with two down it stops", func() {
