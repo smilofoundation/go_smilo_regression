@@ -32,9 +32,12 @@ import (
 )
 
 const (
-	FirstOctet        = 172
-	SecondOctet       = 17
-	networkNamePrefix = "testnet"
+	FirstOctet  = 172
+	SecondOctet = 17
+
+	lastPrivateSecondOctet = 31
+	fallbackSecondOctet    = 200
+	networkNamePrefix      = "testnet"
 )
 
 type NetworkManager interface {
@@ -58,7 +61,13 @@ func (n *networkManager) TryGetFreeSubnet() string {
 	n.mutex.Lock()
 	defer n.mutex.Unlock()
 	n.secondOctet++
-	return fmt.Sprintf("%d.%d.0.0/16", FirstOctet, n.secondOctet)
+	// Only private ranges. A node treats an address outside them as one of the internet and takes one inbound connection of it
+	// in 30 seconds, and the containers can all reach each other through one address (the gateway): the nodes then do not peer.
+	// 172.16/12 ends at 172.31, which a machine with many docker networks fills: go on in 10/8.
+	if n.secondOctet <= lastPrivateSecondOctet {
+		return fmt.Sprintf("%d.%d.0.0/16", FirstOctet, n.secondOctet)
+	}
+	return fmt.Sprintf("10.%d.0.0/16", fallbackSecondOctet+(n.secondOctet-lastPrivateSecondOctet-1)%(256-fallbackSecondOctet))
 }
 
 type DockerNetwork struct {
@@ -92,7 +101,7 @@ func NewDockerNetwork() (*DockerNetwork, error) {
 func (n *DockerNetwork) create() error {
 	n.name = fmt.Sprintf("%s%d", networkNamePrefix, time.Now().Unix())
 
-	var maxTryCount = 15
+	var maxTryCount = 64
 	var err error
 	var cResp types.NetworkCreateResponse
 	var subnet string

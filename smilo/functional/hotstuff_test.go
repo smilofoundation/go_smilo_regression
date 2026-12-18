@@ -33,6 +33,8 @@ var _ = Describe("SFS-HOTSTUFF: the HotStuff consensus engine", func() {
 		nodes  []*dockernodes.Node // the validators
 		all    []*dockernodes.Node // every node started, for the cleanup
 		funded *ecdsa.PrivateKey
+		line   bool // the validators are connected in a line, not each with each
+		voting bool // the validators can vote others in and out
 	)
 	addr := func(k *ecdsa.PrivateKey) common.Address { return crypto.PubkeyToAddress(k.PublicKey) }
 
@@ -45,12 +47,16 @@ var _ = Describe("SFS-HOTSTUFF: the HotStuff consensus engine", func() {
 		alloc[addr(funded).Hex()] = map[string]string{"balance": "0x100000000000000000000000000000000"}
 		h := &types.Header{}
 		Expect(types.SetQBFTExtra(h, &types.QBFTExtra{Validators: vals, CommittedSeal: [][]byte{}})).To(BeNil())
+		engine := map[string]interface{}{"epoch": 30000, "policy": 0, "block-period": 1, "request-timeout": 2000}
+		if voting {
+			engine["validator-vote-block"] = 1
+		}
 		raw, err := json.Marshal(map[string]interface{}{
 			"config": map[string]interface{}{
 				"chainId": dockernodes.ChainID, "homesteadBlock": 0, "eip150Block": 0, "eip155Block": 0, "eip158Block": 0,
 				"byzantiumBlock": 0, "constantinopleBlock": 0, "petersburgBlock": 0,
 				"isSmilo": true, "isGas": true, "isGasRefunded": true,
-				"hotstuff": map[string]interface{}{"epoch": 30000, "policy": 0, "block-period": 1, "request-timeout": 2000},
+				"hotstuff": engine,
 			},
 			"extraData":  hexutil.Encode(h.Extra),
 			"mixHash":    types.HotStuffDigest.Hex(),
@@ -87,6 +93,11 @@ var _ = Describe("SFS-HOTSTUFF: the HotStuff consensus engine", func() {
 	}
 
 	BeforeEach(func() {
+		line, voting = false, false
+	})
+
+	// the network starts after the BeforeEach blocks of a context have set it up
+	JustBeforeEach(func() {
 		var err error
 		cli, err = docker.NewEnvClient()
 		Expect(err).To(BeNil())
@@ -105,16 +116,30 @@ var _ = Describe("SFS-HOTSTUFF: the HotStuff consensus engine", func() {
 			nodes = append(nodes, start(fmt.Sprintf("hotstuff-%d", i), k, true))
 		}
 		for i, n := range nodes {
-			for _, other := range nodes[i+1:] {
+			for j, other := range nodes[i+1:] {
+				if line && j > 0 {
+					break
+				}
 				Expect(n.AddPeer(ctx, other)).To(BeNil())
 			}
 		}
-		for _, n := range nodes {
-			Expect(n.WaitPeers(ctx, validators-1, 60*time.Second)).To(BeNil(), n.Name)
+		for i, n := range nodes {
+			peers := validators - 1
+			if line {
+				if peers = 2; i == 0 || i == validators-1 {
+					peers = 1
+				}
+			}
+			Expect(n.WaitPeers(ctx, peers, 60*time.Second)).To(BeNil(), n.Name)
 		}
 	})
 
 	AfterEach(func() {
+		if CurrentGinkgoTestDescription().Failed {
+			for _, n := range all {
+				fmt.Printf("---- log of %s\n%s\n", n.Name, n.Logs(ctx))
+			}
+		}
 		for _, n := range all {
 			_ = n.Stop(ctx)
 		}
@@ -219,5 +244,108 @@ var _ = Describe("SFS-HOTSTUFF: the HotStuff consensus engine", func() {
 		// and it follows what comes after
 		_, err = follower.RPC.WaitHead(ctx, target+3, 3*time.Minute)
 		Expect(err).To(BeNil())
+	})
+
+	Context("with the validators connected in a line", func() {
+		BeforeEach(func() { line = true })
+
+		It("SFS-HOTSTUFF-04: every height is decided in view zero, whoever leads it: the messages are passed on", func() {
+			for _, n := range nodes {
+				_, err := n.RPC.WaitHead(ctx, 3, 3*time.Minute)
+				Expect(err).To(BeNil(), n.Name)
+			}
+			// the first blocks are made while the validators connect: the check starts after them
+			first := head(nodes[0]) + 1
+			last := first + 15
+			for _, n := range nodes {
+				_, err := n.RPC.WaitHead(ctx, last, 3*time.Minute)
+				Expect(err).To(BeNil(), n.Name)
+			}
+			proposers := map[common.Address]bool{}
+			for number := first; number <= last; number++ {
+				h, hash := header(nodes[0], number)
+				extra, err := types.ExtractQBFTExtra(h)
+				Expect(err).To(BeNil())
+				Expect(extra.Round).To(BeZero(), "block %d needed another view", number)
+				proposers[h.Coinbase] = true
+				for _, n := range nodes[1:] {
+					_, other := header(n, number)
+					Expect(other).To(Equal(hash), "block %d on %s", number, n.Name)
+				}
+			}
+			Expect(proposers).To(HaveLen(validators), "not every validator led a height")
+		})
+	})
+
+	Context("with votes on the validator set", func() {
+		BeforeEach(func() { voting = true })
+
+		It("SFS-HOTSTUFF-05: the validators vote a fifth in, which then makes blocks, and out again", func() {
+			for _, n := range nodes {
+				_, err := n.RPC.WaitHead(ctx, 3, 3*time.Minute)
+				Expect(err).To(BeNil(), n.Name)
+			}
+			key, err := crypto.GenerateKey()
+			Expect(err).To(BeNil())
+			fifth := start("hotstuff-fifth", key, true)
+			for _, n := range nodes {
+				Expect(fifth.AddPeer(ctx, n)).To(BeNil())
+			}
+			Expect(fifth.WaitPeers(ctx, validators, 60*time.Second)).To(BeNil())
+
+			validatorCount := func() int {
+				var vals []common.Address
+				Expect(nodes[0].RPC.Call(ctx, &vals, "hotstuff_getValidators", "latest")).To(BeNil())
+				return len(vals)
+			}
+			propose := func(voters []*dockernodes.Node, add bool) {
+				for _, n := range voters {
+					Expect(n.RPC.Call(ctx, nil, "hotstuff_discard", addr(key))).To(BeNil())
+					Expect(n.RPC.Call(ctx, nil, "hotstuff_propose", addr(key), add)).To(BeNil())
+				}
+			}
+			after := func(more uint64, on []*dockernodes.Node) {
+				target := head(on[0]) + more
+				for _, n := range on {
+					_, err := n.RPC.WaitHead(ctx, target, 3*time.Minute)
+					Expect(err).To(BeNil(), n.Name)
+				}
+			}
+
+			propose(nodes[:2], true)
+			after(6, nodes)
+			Expect(validatorCount()).To(Equal(validators), "two of four validators added a fifth")
+			propose(nodes[2:3], true)
+			Eventually(validatorCount, 90*time.Second, time.Second).Should(Equal(validators + 1))
+
+			next := head(nodes[0])
+			Eventually(func() bool {
+				for top := head(nodes[0]); next <= top; next++ {
+					if h, _ := header(nodes[0], next); h.Coinbase == addr(key) {
+						return true
+					}
+				}
+				return false
+			}, 90*time.Second, time.Second).Should(BeTrue(), "no block of the fifth validator")
+
+			// four of five: with one of the first stopped the new validator is needed
+			Expect(nodes[1].Stop(ctx)).To(BeNil())
+			alive := []*dockernodes.Node{nodes[0], nodes[2], nodes[3], fifth}
+			after(5, alive)
+
+			propose(alive[:3], false)
+			Eventually(validatorCount, 90*time.Second, time.Second).Should(Equal(validators))
+			removed := head(nodes[0])
+			after(9, alive)
+			for number := removed + 2; number <= head(nodes[0]); number++ {
+				h, hash := header(nodes[0], number)
+				Expect(h.Coinbase).NotTo(Equal(addr(key)), "block %d of a validator which was voted out", number)
+				signers, err := types.QBFTAddressesOfSeals(h)
+				Expect(err).To(BeNil())
+				Expect(signers).NotTo(ContainElement(addr(key)), "block %d", number)
+				_, got := header(fifth, number)
+				Expect(got).To(Equal(hash), "the node which was voted out follows the chain")
+			}
+		})
 	})
 })

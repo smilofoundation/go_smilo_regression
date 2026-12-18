@@ -112,6 +112,11 @@ var _ = Describe("SFS-FASTHOTSTUFF: the FastHotStuff consensus engine", func() {
 	})
 
 	AfterEach(func() {
+		if CurrentGinkgoTestDescription().Failed {
+			for _, n := range all {
+				fmt.Printf("---- log of %s\n%s\n", n.Name, n.Logs(ctx))
+			}
+		}
 		for _, n := range all {
 			_ = n.Stop(ctx)
 		}
