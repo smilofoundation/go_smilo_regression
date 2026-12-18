@@ -58,6 +58,13 @@ func (n *networkManager) TryGetFreeSubnet() string {
 	n.mutex.Lock()
 	defer n.mutex.Unlock()
 	n.secondOctet++
+	// The node treats only the private ranges as a local network (RFC 1918: 172.16.0.0/12 ends at 172.31). In the others it lets one inbound
+	// connection in for each address in 30 seconds (go-ethereum, p2p/server.go), and on a docker host which does source NAT inside a bridge every
+	// peer looks like the gateway of the network: a mesh of 32 validators took 10 minutes and more to form. So a network on this host which
+	// is above 172.31 (the 172.18 to 172.31 networks are often taken by other projects) goes to 10.x instead.
+	if n.secondOctet > 31 {
+		return fmt.Sprintf("10.%d.0.0/16", n.secondOctet+100)
+	}
 	return fmt.Sprintf("%d.%d.0.0/16", FirstOctet, n.secondOctet)
 }
 
