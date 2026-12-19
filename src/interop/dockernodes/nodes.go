@@ -87,6 +87,10 @@ type Spec struct {
 	Mine    bool     // start with --mine
 	APIs    string   // more RPC modules for the HTTP endpoint (next to eth,net,web3,admin,txpool,debug)
 	Args    []string // more arguments of geth, as they are (a file of the shared directory is /work/<name>)
+
+	// A limit for a measurement of many nodes on one host (optional).
+	CPUs float64  // the cores the container may use (docker NanoCPUs), 0 for no limit
+	Env  []string // environment variables of the node ("GOMAXPROCS=2")
 }
 
 // Node is a node which runs in docker.
@@ -210,8 +214,8 @@ func Start(ctx context.Context, cli *docker.Client, dir *Dir, spec Spec) (*Node,
 			"8551/tcp": {{HostIP: "127.0.0.1", HostPort: fmt.Sprint(authPort)}},
 		}
 		resp, err = cli.ContainerCreate(ctx, &container.Config{
-			Hostname: spec.Name, Image: image, User: user, Cmd: cmd, ExposedPorts: exposed,
-		}, &container.HostConfig{Binds: binds, PortBindings: bindings},
+			Hostname: spec.Name, Image: image, User: user, Cmd: cmd, ExposedPorts: exposed, Env: spec.Env,
+		}, &container.HostConfig{Binds: binds, PortBindings: bindings, Resources: container.Resources{NanoCPUs: int64(spec.CPUs * 1e9)}},
 			&network.NetworkingConfig{EndpointsConfig: map[string]*network.EndpointSettings{spec.Network: {}}}, "")
 		if err != nil {
 			return nil, err
@@ -261,6 +265,20 @@ func Start(ctx context.Context, cli *docker.Client, dir *Dir, spec Spec) (*Node,
 	return node, nil
 }
 
+// UseDirectRPC makes the RPC client of the node call the address of the container on its docker network (the host reaches the bridge
+// directly) and not the port which docker forwards to 127.0.0.1, so that a measurement of many nodes does not go through docker's port proxy.
+func (n *Node) UseDirectRPC() error {
+	if n.IP == "" {
+		return fmt.Errorf("%s has no address on its network", n.Name)
+	}
+	r, err := interop.NewRPC(fmt.Sprintf("http://%s:8545", n.IP), "")
+	if err != nil {
+		return err
+	}
+	n.RPC = r
+	return nil
+}
+
 // maxStartAttempts is how many times a node is started when docker cannot bind a host port.
 const maxStartAttempts = 5
 
@@ -282,6 +300,13 @@ func containerLogs(ctx context.Context, cli *docker.Client, id string) string {
 	data, _ := io.ReadAll(out)
 	return string(data)
 }
+
+// ID is the id of the container of the node, and Client the docker client which started it: a spec which shapes the network of a node
+// (another container which shares its network namespace) or reads its statistics needs them.
+func (n *Node) ID() string { return n.id }
+
+// Client is the docker client of the node.
+func (n *Node) Client() *docker.Client { return n.cli }
 
 // Logs returns the last lines of the log of the node.
 func (n *Node) Logs(ctx context.Context) string { return containerLogs(ctx, n.cli, n.id) }
@@ -322,14 +347,28 @@ func (n *Node) Peers(ctx context.Context) ([]Peer, error) {
 
 // AddPeer makes the node dial the other one, on the docker network.
 func (n *Node) AddPeer(ctx context.Context, other *Node) error {
+	url, err := other.EnodeURL(ctx)
+	if err != nil {
+		return err
+	}
+	return n.AddPeerURL(ctx, url)
+}
+
+// EnodeURL is the enode URL of the node as the other nodes of its docker network reach it.
+func (n *Node) EnodeURL(ctx context.Context) (string, error) {
 	var info struct {
 		Enode string `json:"enode"`
 	}
-	if err := other.RPC.Call(ctx, &info, "admin_nodeInfo"); err != nil {
-		return err
+	if err := n.RPC.Call(ctx, &info, "admin_nodeInfo"); err != nil {
+		return "", err
 	}
 	pub := strings.SplitN(info.Enode, "@", 2)[0]
-	return n.RPC.Call(ctx, nil, "admin_addPeer", fmt.Sprintf("%s@%s:%d", pub, other.IP, p2pPort))
+	return fmt.Sprintf("%s@%s:%d", pub, n.IP, p2pPort), nil
+}
+
+// AddPeerURL asks the node to dial (and keep dialing) an enode.
+func (n *Node) AddPeerURL(ctx context.Context, url string) error {
+	return n.RPC.Call(ctx, nil, "admin_addPeer", url)
 }
 
 // WaitPeers waits until the node has the number of peers.
