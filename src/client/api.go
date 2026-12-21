@@ -40,6 +40,10 @@ type Client interface {
 	SendTransaction(ctx context.Context, from, to common.Address, value *big.Int) (string, error)
 	CreateContract(ctx context.Context, from common.Address, bytecode string, gas *big.Int) (string, error)
 	CreatePrivateContract(ctx context.Context, from common.Address, bytecode string, gas *big.Int, privateFor []string) (string, error)
+	// CreateRawPrivateContract sends a private creation as a client with offline signing does (go-smilo #299): eth_fillTransaction
+	// stores the payload in the vault of the node and puts its key in the transaction, eth_signTransaction signs it and
+	// eth_sendRawPrivateTransaction makes the vault send the payload to the recipients under that key.
+	CreateRawPrivateContract(ctx context.Context, from common.Address, bytecode string, gas *big.Int, privateFor []string) (string, error)
 	ProposeFullnode(ctx context.Context, address common.Address, auth bool) error
 	GetFullnodes(ctx context.Context, blockNumber *big.Int) ([]common.Address, error)
 
