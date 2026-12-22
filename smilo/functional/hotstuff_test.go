@@ -337,7 +337,12 @@ var _ = Describe("SFS-HOTSTUFF: the HotStuff consensus engine", func() {
 			Eventually(validatorCount, 90*time.Second, time.Second).Should(Equal(validators))
 			removed := head(nodes[0])
 			after(9, alive)
-			for number := removed + 2; number <= head(nodes[0]); number++ {
+			// the last block is fixed once: the node which was voted out is no validator, it follows by the announcements and is a block
+			// behind the head of the others at any moment, so the head of the others must not be read again for each block
+			last := head(nodes[0])
+			_, err = fifth.RPC.WaitHead(ctx, last, 3*time.Minute)
+			Expect(err).To(BeNil(), "the node which was voted out follows the chain")
+			for number := removed + 2; number <= last; number++ {
 				h, hash := header(nodes[0], number)
 				Expect(h.Coinbase).NotTo(Equal(addr(key)), "block %d of a validator which was voted out", number)
 				signers, err := types.QBFTAddressesOfSeals(h)
