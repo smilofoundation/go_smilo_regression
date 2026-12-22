@@ -205,6 +205,41 @@ var _ = Describe("SFS-08: Private transaction", func() {
 			}
 		})
 	})
+
+	// A client which signs offline (go-smilo #299): the payload is stored in the vault of the node first, the transaction has
+	// its key, and the vault gives the payload to the recipients under that key.
+	It("QFS–08–04: Sending a raw private contract transaction", func() {
+		const storedValue = 7
+		var txHash common.Hash
+
+		By("Sending a signed transaction by geth#0 and private for geth#1 should be successful", func() {
+			geth0 := blockchain.Fullnodes()[0]
+			acc := geth0.Accounts()[0]
+			client0 := geth0.NewClient()
+			pubKey1 := vaultNetwork.GetVault(1).PublicKeys()
+			hash, err := client0.CreateRawPrivateContract(context.Background(), acc, genByteCodeWithValue(storedValue), big.NewInt(0x47b760), pubKey1)
+			Expect(err).To(BeNil())
+			txHash = common.HexToHash(hash)
+		})
+
+		By("Only geth#0 and geth#1 can get value of contract storage", func() {
+			errc := make(chan error, len(blockchain.Fullnodes()))
+			for i, geth := range blockchain.Fullnodes() {
+				var expValue = 0
+				if i == 0 || i == 1 {
+					expValue = storedValue
+				}
+				go func(geth container.Ethereum, expValue int) {
+					ethClient := geth.NewClient()
+					errc <- checkContractValue(ethClient, txHash, expValue)
+				}(geth, expValue)
+			}
+			for i := 0; i < len(blockchain.Fullnodes()); i++ {
+				err := <-errc
+				Expect(err).To(BeNil())
+			}
+		})
+	})
 })
 
 func genByteCodeWithValue(v int) string {

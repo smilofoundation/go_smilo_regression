@@ -162,6 +162,36 @@ func (ic *client) CreatePrivateContract(ctx context.Context, from common.Address
 	return
 }
 
+func (ic *client) CreateRawPrivateContract(ctx context.Context, from common.Address, bytecode string, gas *big.Int, privateFor []string) (txHash string, err error) {
+	arg := map[string]interface{}{
+		"from":       from,
+		"gas":        (*hexutil.Big)(gas),
+		"data":       bytecode,
+		"privateFor": privateFor,
+		"gasPrice":   (*hexutil.Big)(big.NewInt(0)),
+	}
+	var filled struct {
+		Tx map[string]interface{} `json:"tx"`
+	}
+	if err = ic.c.CallContext(ctx, &filled, "eth_fillTransaction", arg); err != nil {
+		return "", err
+	}
+	// the transaction which comes back has the key of the payload in its data; it is signed as it is
+	filled.Tx["from"] = from
+	filled.Tx["privateFor"] = privateFor
+	var signed struct {
+		Raw hexutil.Bytes `json:"raw"`
+	}
+	if err = ic.c.CallContext(ctx, &signed, "eth_signTransaction", filled.Tx); err != nil {
+		return "", err
+	}
+	var hash hexutil.Bytes
+	if err = ic.c.CallContext(ctx, &hash, "eth_sendRawPrivateTransaction", signed.Raw, map[string]interface{}{"privateFor": privateFor}); err != nil {
+		return "", err
+	}
+	return hash.String(), nil
+}
+
 // ----------------------------------------------------------------------------
 
 func (ic *client) ProposeFullnode(ctx context.Context, address common.Address, auth bool) error {
