@@ -89,7 +89,8 @@ var _ = Describe("SFS-CHAINED-BLS: the chained engines with BLS aggregate certif
 				return n
 			}
 			certs := func() *jcert.Certifier {
-				_, genesisHash := header(nodes[0], 0)
+				// the last node: the specs stop the first ones
+				_, genesisHash := header(nodes[len(nodes)-1], 0)
 				c, err := jcert.New(addrs, genesisHash, engine.name, big.NewInt(dockernodes.ChainID), bls, common.Address{}, nil)
 				Expect(err).To(BeNil())
 				Expect(c.BLS()).To(BeTrue())
@@ -195,8 +196,8 @@ var _ = Describe("SFS-CHAINED-BLS: the chained engines with BLS aggregate certif
 					}
 					Expect(n.RPC.Call(ctx, &key, engine.name+"_blsKey")).To(BeNil())
 					Expect(key.Address).To(Equal(addrs[i]))
-					Expect([]byte(key.Key)).To(Equal(bls[addrs[i]].Key))
-					Expect([]byte(key.Proof)).To(Equal(bls[addrs[i]].Proof))
+					Expect(key.Key).To(Equal(bls[addrs[i]].Key))
+					Expect(key.Proof).To(Equal(bls[addrs[i]].Proof))
 				}
 			})
 
