@@ -19,10 +19,13 @@ import (
 	"github.com/docker/docker/api/types/network"
 	docker "github.com/docker/docker/client"
 	"github.com/docker/go-connections/nat"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/phayes/freeport"
 
 	"go-smilo/src/blockchain/regression/src/interop"
+	"go-smilo/src/blockchain/smilobft/crypto/autcrypto"
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
 )
 
 // The upstream node of the specs.
@@ -82,11 +85,14 @@ type Spec struct {
 	SyncMode string // "full" (the default) or "snap"
 
 	// What a validator of a chain with its own engine needs (all optional).
-	Genesis string   // the file of the genesis in the shared directory, "genesis.json" by default
-	NodeKey string   // the hex of the node key: the validators of a BFT chain sign with it
-	Mine    bool     // start with --mine
-	APIs    string   // more RPC modules for the HTTP endpoint (next to eth,net,web3,admin,txpool,debug)
-	Args    []string // more arguments of geth, as they are (a file of the shared directory is /work/<name>)
+	Genesis string // the file of the genesis in the shared directory, "genesis.json" by default
+	NodeKey string // the hex of the node key: the validators of a BFT chain sign with it
+	// BLSKey is the BLS key of the validator, for a chain with "bls-keys" (chainedhotstuff, jolteon): a node started with --nodekey reads it
+	// from the file autonitykeys of its data directory, where this is written before the start. It needs NodeKey.
+	BLSKey blst.SecretKey
+	Mine   bool     // start with --mine
+	APIs   string   // more RPC modules for the HTTP endpoint (next to eth,net,web3,admin,txpool,debug)
+	Args   []string // more arguments of geth, as they are (a file of the shared directory is /work/<name>)
 
 	// A limit for a measurement of many nodes on one host (optional).
 	CPUs float64  // the cores the container may use (docker NanoCPUs), 0 for no limit
@@ -194,6 +200,18 @@ func Start(ctx context.Context, cli *docker.Client, dir *Dir, spec Spec) (*Node,
 			return nil, err
 		}
 		cmd = append(cmd, "--nodekey", "/data/nodekey")
+		if spec.BLSKey != nil {
+			nodeKey, err := crypto.HexToECDSA(spec.NodeKey)
+			if err != nil {
+				return nil, err
+			}
+			if err := os.MkdirAll(filepath.Join(data, "geth"), 0o777); err != nil {
+				return nil, err
+			}
+			if err := autcrypto.SaveAutonityKeys(filepath.Join(data, "geth", "autonitykeys"), nodeKey, spec.BLSKey); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if spec.Mine {
 		cmd = append(cmd, "--mine", "--miner.threads", "1")
