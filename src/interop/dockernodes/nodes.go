@@ -87,7 +87,7 @@ type Spec struct {
 	// What a validator of a chain with its own engine needs (all optional).
 	Genesis string // the file of the genesis in the shared directory, "genesis.json" by default
 	NodeKey string // the hex of the node key: the validators of a BFT chain sign with it
-	// BLSKey is the BLS key of the validator, for a chain with "bls-keys" (chainedhotstuff, jolteon): a node started with --nodekey reads it
+	// BLSKey is the BLS key of the validator, for a chain with "bls-keys" (chainedhotstuff, jolteon, fasthotstuff): a node started with --nodekey reads it
 	// from the file autonitykeys of its data directory, where this is written before the start. It needs NodeKey.
 	BLSKey blst.SecretKey
 	Mine   bool     // start with --mine
