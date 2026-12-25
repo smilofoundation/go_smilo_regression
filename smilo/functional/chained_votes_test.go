@@ -20,13 +20,14 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/types"
 )
 
-// The validators of the chained engines change by votes (go-smilo #218, round 2): a network of five nodes of which four are the validators of
+// The validators of the chained engines and of Fast-HotStuff change by votes (go-smilo #218, round 2; #212, round B): a network of five nodes of which four are the validators of
 // the genesis, which has validator-vote-block 1 and an epoch of 8 blocks. Three of the four vote the fifth in, it becomes a validator at the
 // checkpoint after, and then the chain needs it: with one of the first stopped, a quorum is four of the five. It is voted out again.
-var _ = Describe("SFS-CHAINED-VOTES: validator votes on the chained engines", func() {
+var _ = Describe("SFS-CHAINED-VOTES: validator votes on the chained engines and Fast-HotStuff", func() {
 	for _, engine := range []struct{ name, digest string }{
 		{"chainedhotstuff", types.ChainedHotStuffDigest.Hex()},
 		{"jolteon", types.JolteonDigest.Hex()},
+		{"fasthotstuff", types.FastHotStuffDigest.Hex()},
 	} {
 		engine := engine
 		Describe(engine.name, func() {
