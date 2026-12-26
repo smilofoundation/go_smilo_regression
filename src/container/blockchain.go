@@ -70,6 +70,15 @@ func GetGoSmiloImage() string {
 	return "quay.io/smilo/go-smilo"
 }
 
+// GetGoSmiloTag is the tag of the go-smilo image the specs start: "latest", or the tag named by SMILO_IMAGE_TAG (a build of a branch under its
+// own tag, so that a local run never needs to touch "latest", which other work on the same Docker host uses).
+func GetGoSmiloTag() string {
+	if tag := os.Getenv("SMILO_IMAGE_TAG"); tag != "" {
+		return tag
+	}
+	return "latest"
+}
+
 func GetVaultImage() string {
 	return "quay.io/smilo/smilo-blackbox"
 }
@@ -104,7 +113,7 @@ func NewDefaultBlockchain(network *DockerNetwork, numOfFullnodes int) (bc *block
 	return NewBlockchain(network,
 		numOfFullnodes,
 		ImageRepository(GetGoSmiloImage()),
-		ImageTag("latest"),
+		ImageTag(GetGoSmiloTag()),
 		DataDir("/data"),
 		WebSocket(),
 		WebSocketAddress("0.0.0.0"),
@@ -159,7 +168,7 @@ func NewDefaultBlockchainWithFaulty(network *DockerNetwork, numOfNormal int, num
 		Logging(false)}
 	normalOpts := make([]Option, len(commonOpts), len(commonOpts)+2)
 	copy(normalOpts, commonOpts[:])
-	normalOpts = append(normalOpts, ImageRepository(GetGoSmiloImage()), ImageTag("latest"))
+	normalOpts = append(normalOpts, ImageRepository(GetGoSmiloImage()), ImageTag(GetGoSmiloTag()))
 	faultyOpts := make([]Option, len(commonOpts), len(commonOpts)+3)
 	copy(faultyOpts, commonOpts[:])
 	faultyOpts = append(faultyOpts, ImageRepository(GetGoSmiloImage()), ImageTag("regression_test"), FaultyMode(1))
@@ -234,7 +243,7 @@ func NewDefaultSmiloBlockchain(network *DockerNetwork, ctn VaultNetwork) (bc *bl
 	return NewSmiloBlockchain(network,
 		ctn,
 		ImageRepository(GetGoSmiloImage()),
-		ImageTag("latest"),
+		ImageTag(GetGoSmiloTag()),
 		DataDir("/data"),
 		WebSocket(),
 		WebSocketAddress("0.0.0.0"),
@@ -291,7 +300,7 @@ func NewDefaultSmiloBlockchainWithFaulty(network *DockerNetwork, ctn VaultNetwor
 	}
 	normalOpts := make([]Option, len(commonOpts), len(commonOpts)+2)
 	copy(normalOpts, commonOpts[:])
-	normalOpts = append(normalOpts, ImageRepository(GetGoSmiloImage()), ImageTag("latest"))
+	normalOpts = append(normalOpts, ImageRepository(GetGoSmiloImage()), ImageTag(GetGoSmiloTag()))
 	faultyOpts := make([]Option, len(commonOpts), len(commonOpts)+3)
 	copy(faultyOpts, commonOpts[:])
 	faultyOpts = append(faultyOpts, ImageRepository(GetGoSmiloImage()), ImageTag("regression_test"), FaultyMode(1))

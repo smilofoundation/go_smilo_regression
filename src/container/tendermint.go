@@ -65,7 +65,7 @@ func NewTendermintBlockchain(network *DockerNetwork, numOfValidators int, funded
 
 	bc.opts = []Option{
 		ImageRepository(GetGoSmiloImage()),
-		ImageTag("latest"),
+		ImageTag(GetGoSmiloTag()),
 		DockerNetworkName(network.Name()),
 		DataDir("/data"),
 		WebSocket(),
