@@ -133,13 +133,17 @@ func pinARP(ctx context.Context, nodes []*dockernodes.Node) error {
 // inNetworkOf runs a command in a one shot container which shares the network namespace of the node (the entry point is tc when none is
 // given), and waits until it ends.
 func inNetworkOf(ctx context.Context, n *dockernodes.Node, entry, cmd []string) error {
-	cli := n.Client()
+	return inNetworkOfID(ctx, n.Client(), n.ID(), n.Name, entry, cmd)
+}
+
+// inNetworkOfID is inNetworkOf for a container which is not a dockernodes node (the Tendermint chain of the engine measurement).
+func inNetworkOfID(ctx context.Context, cli *docker.Client, id, name string, entry, cmd []string) error {
 	config := &dockercontainer.Config{Image: netemImage, Cmd: cmd}
 	if entry != nil {
 		config.Entrypoint = entry
 	}
 	created, err := cli.ContainerCreate(ctx, config,
-		&dockercontainer.HostConfig{NetworkMode: dockercontainer.NetworkMode("container:" + n.ID()), CapAdd: []string{"NET_ADMIN"}}, nil, "")
+		&dockercontainer.HostConfig{NetworkMode: dockercontainer.NetworkMode("container:" + id), CapAdd: []string{"NET_ADMIN"}}, nil, "")
 	if err != nil {
 		return err
 	}
@@ -151,12 +155,12 @@ func inNetworkOf(ctx context.Context, n *dockernodes.Node, entry, cmd []string) 
 	select {
 	case st := <-waitC:
 		if st.StatusCode != 0 {
-			return fmt.Errorf("%v in the network of %s ended with %d", entry, n.Name, st.StatusCode)
+			return fmt.Errorf("%v in the network of %s ended with %d", entry, name, st.StatusCode)
 		}
 	case err := <-errC:
 		return err
 	case <-time.After(time.Minute):
-		return fmt.Errorf("%v in the network of %s did not end", entry, n.Name)
+		return fmt.Errorf("%v in the network of %s did not end", entry, name)
 	}
 	return nil
 }
@@ -165,7 +169,11 @@ func inNetworkOf(ctx context.Context, n *dockernodes.Node, entry, cmd []string) 
 type usage struct{ CPU, Rx, Tx, Mem uint64 }
 
 func readUsage(ctx context.Context, n *dockernodes.Node) (usage, error) {
-	resp, err := n.Client().ContainerStats(ctx, n.ID(), false)
+	return readUsageID(ctx, n.Client(), n.ID())
+}
+
+func readUsageID(ctx context.Context, cli *docker.Client, id string) (usage, error) {
+	resp, err := cli.ContainerStats(ctx, id, false)
 	if err != nil {
 		return usage{}, err
 	}
