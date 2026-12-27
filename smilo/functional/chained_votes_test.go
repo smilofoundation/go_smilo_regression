@@ -20,14 +20,20 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/types"
 )
 
-// The validators of the chained engines and of Fast-HotStuff change by votes (go-smilo #218, round 2; #212, round B): a network of five nodes of which four are the validators of
+// The validators of the chained engines, of Fast-HotStuff and of MonadBFT change by votes (go-smilo #218, round 2; #212, round B; #221, round B): a network of five nodes of which four are the validators of
 // the genesis, which has validator-vote-block 1 and an epoch of 8 blocks. Three of the four vote the fifth in, it becomes a validator at the
 // checkpoint after, and then the chain needs it: with one of the first stopped, a quorum is four of the five. It is voted out again.
 var _ = Describe("SFS-CHAINED-VOTES: validator votes on the chained engines and Fast-HotStuff", func() {
-	for _, engine := range []struct{ name, digest string }{
-		{"chainedhotstuff", types.ChainedHotStuffDigest.Hex()},
-		{"jolteon", types.JolteonDigest.Hex()},
-		{"fasthotstuff", types.FastHotStuffDigest.Hex()},
+	// stopped is the validator which is stopped when the fifth is needed. In MonadBFT the validator after the stopped one makes no block (it takes
+	// up the block of the one before), so the stopped one is the one before the fifth: the three voters which are left have blocks to put their votes in.
+	for _, engine := range []struct {
+		name, digest string
+		stopped      int
+	}{
+		{"chainedhotstuff", types.ChainedHotStuffDigest.Hex(), 0},
+		{"jolteon", types.JolteonDigest.Hex(), 0},
+		{"fasthotstuff", types.FastHotStuffDigest.Hex(), 0},
+		{"monadbft", types.MonadDigest.Hex(), 3},
 	} {
 		engine := engine
 		Describe(engine.name, func() {
@@ -104,7 +110,7 @@ var _ = Describe("SFS-CHAINED-VOTES: validator votes on the chained engines and 
 				Expect(dir.WriteFile(engine.name+"-votes.json", genesis())).To(BeNil())
 				for i, k := range keys {
 					node, err := dockernodes.Start(ctx, cli, dir, dockernodes.Spec{
-						Name: fmt.Sprintf("%s-votes-%d", engine.name, i), Image: container.GetGoSmiloImage(), Tag: "latest", Network: dockerNetwork.Name(),
+						Name: fmt.Sprintf("%s-votes-%d", engine.name, i), Image: container.GetGoSmiloImage(), Tag: container.GetGoSmiloTag(), Network: dockerNetwork.Name(),
 						Genesis: engine.name + "-votes.json", NodeKey: hex.EncodeToString(crypto.FromECDSA(k)), Mine: true, APIs: engine.name,
 					})
 					Expect(err).To(BeNil())
@@ -158,12 +164,21 @@ var _ = Describe("SFS-CHAINED-VOTES: validator votes on the chained engines and 
 				var voted, checkpoints int
 				for number := uint64(1); number <= top; number++ {
 					h := header(first[0], number)
-					extra, err := types.ExtractJolteonExtra(h)
-					Expect(err).To(BeNil())
-					if extra.Vote != nil && extra.Vote.RecipientAddress == addrs[validators] {
+					var vote *types.ValidatorVote
+					var checkpoint *types.JolteonCheckpoint
+					if engine.name == "monadbft" {
+						extra, err := types.ExtractMonadExtra(h)
+						Expect(err).To(BeNil())
+						vote, checkpoint = extra.Vote, extra.Checkpoint
+					} else {
+						extra, err := types.ExtractJolteonExtra(h)
+						Expect(err).To(BeNil())
+						vote, checkpoint = extra.Vote, extra.Checkpoint
+					}
+					if vote != nil && vote.RecipientAddress == addrs[validators] {
 						voted++
 					}
-					if extra.Checkpoint != nil {
+					if checkpoint != nil {
 						checkpoints++
 						Expect(number%8).To(BeZero(), "a checkpoint at the epoch")
 					}
@@ -181,8 +196,15 @@ var _ = Describe("SFS-CHAINED-VOTES: validator votes on the chained engines and 
 				}, 3*time.Minute, time.Second).Should(BeTrue(), "the new validator proposes blocks")
 
 				// with one of the first down, a quorum of five is four: the chain needs the fifth
-				Expect(first[0].Stop(ctx)).To(BeNil())
-				alive := []*dockernodes.Node{first[1], first[2], first[3], fifth}
+				stopped := first[engine.stopped]
+				Expect(stopped.Stop(ctx)).To(BeNil())
+				var running []*dockernodes.Node
+				for _, n := range first {
+					if n != stopped {
+						running = append(running, n)
+					}
+				}
+				alive := append(append([]*dockernodes.Node{}, running...), fifth)
 				from := head(alive[0])
 				for _, n := range alive {
 					_, err := n.RPC.WaitHead(ctx, from+10, 3*time.Minute)
@@ -190,11 +212,11 @@ var _ = Describe("SFS-CHAINED-VOTES: validator votes on the chained engines and 
 				}
 
 				// vote it out: the three left of the first
-				propose(first[1:], false)
-				Eventually(func() int { return len(validatorsOf(first[1])) }, 3*time.Minute, time.Second).Should(Equal(validators))
-				Expect(validatorsOf(first[1])).NotTo(ContainElement(addrs[validators]))
-				to := head(first[1])
-				for _, n := range first[1:] {
+				propose(running, false)
+				Eventually(func() int { return len(validatorsOf(running[0])) }, 3*time.Minute, time.Second).Should(Equal(validators))
+				Expect(validatorsOf(running[0])).NotTo(ContainElement(addrs[validators]))
+				to := head(running[0])
+				for _, n := range running {
 					_, err := n.RPC.WaitHead(ctx, to+10, 3*time.Minute)
 					Expect(err).To(BeNil(), "the chain goes on with three of four: "+n.Name)
 				}
